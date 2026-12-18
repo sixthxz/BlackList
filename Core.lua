@@ -1,0 +1,520 @@
+local ADDON, BL = ...
+_G.BlackList = BL
+
+local DAY = 86400
+BL.DAY = DAY
+
+BL.LADDER = { 7, 30, 90, 0 }
+BL.MESSAGES_KEPT = 10
+
+local DEFAULTS = {
+  defaultDays = 30,
+  quickBlock = false,
+  guardInvites = true,
+  sound = true,
+  markLFG = true,
+  announce = true,
+  minimap = true,
+  minimapAngle = 200,
+  expiredKeepDays = 90,
+  ignoreGlobal = false,
+}
+
+function BL:Print(msg) print('|cff1fb8f5BlackList:|r ' .. tostring(msg)) end
+
+local function myRealm()
+  local r = GetNormalizedRealmName and GetNormalizedRealmName()
+  if not r or r == '' then r = (GetRealmName() or ''):gsub('[%s%-]', '') end
+  return r
+end
+BL.MyRealm = myRealm
+
+function BL:FullName(name, realm)
+  if type(name) ~= 'string' then return nil end
+  name = name:gsub('^%s+', ''):gsub('%s+$', '')
+  if name == '' then return nil end
+
+  local n, r = name:match('^([^%-]+)%-(.+)$')
+  if n then name, realm = n, r end
+  if not realm or realm == '' then realm = myRealm() end
+  realm = realm:gsub('[%s%-]', '')
+
+  name = name:gsub('^%l', string.upper)
+  realm = realm:gsub('^%l', string.upper)
+  return name .. '-' .. realm
+end
+
+function BL:Key(name, realm)
+  local full = self:FullName(name, realm)
+  return full and full:lower()
+end
+
+function BL:UnitFullName(unit)
+  if not unit or not UnitExists(unit) or not UnitIsPlayer(unit) then return nil end
+  local n, r = UnitName(unit)
+  return self:FullName(n, r)
+end
+
+function BL:MyFullName()
+  return self:FullName(UnitName('player'), myRealm())
+end
+
+function BL:GroupUnits()
+  local units = { 'player' }
+  if IsInRaid() then
+    for i = 1, GetNumGroupMembers() do units[#units + 1] = 'raid' .. i end
+  elseif IsInGroup() then
+    for i = 1, GetNumSubgroupMembers() do units[#units + 1] = 'party' .. i end
+  end
+  return units
+end
+
+function BL:FindUnit(full)
+  local key = full and full:lower()
+  if not key then return nil end
+  for _, u in ipairs({ 'target', 'mouseover', 'focus' }) do
+    local n = self:UnitFullName(u)
+    if n and n:lower() == key then return u end
+  end
+  for _, u in ipairs(self:GroupUnits()) do
+    local n = self:UnitFullName(u)
+    if n and n:lower() == key then return u end
+  end
+end
+
+function BL:InitDB()
+  BlackListDB = BlackListDB or {}
+  local db = BlackListDB
+  db.version = 1
+  db.entries = db.entries or {}
+  db.settings = db.settings or {}
+  for k, v in pairs(DEFAULTS) do
+    if db.settings[k] == nil then db.settings[k] = v end
+  end
+  self.db, self.settings = db, db.settings
+
+  db.recent = db.recent or {}
+  self.recent, self.recentCount = db.recent, 0
+  local cutoff = time() - DAY
+  for k, l in pairs(db.recent) do
+    if type(l) ~= 'table' or (l.last or 0) < cutoff then db.recent[k] = nil else self.recentCount = self.recentCount + 1 end
+  end
+
+  for _, e in pairs(db.entries) do e.name = self:FullName(e.name) or e.name end
+end
+
+function BL:Get(name)
+  local key = self:Key(name)
+  return key and self.db and self.db.entries[key]
+end
+
+function BL:IsBlocked(name)
+  if not self.db or type(name) ~= 'string' or name == '' then return false end
+  local e = self.db.entries[self:Key(name)]
+  return e ~= nil and e.status == 'active'
+end
+
+function BL:NextTier(days)
+  if days == 0 then return 0 end
+  for i, d in ipairs(self.LADDER) do
+    if d == days then return self.LADDER[math.min(i + 1, #self.LADDER)] end
+  end
+
+  for _, d in ipairs(self.LADDER) do
+    if d == 0 or d > (days or 0) then return d end
+  end
+  return 0
+end
+
+function BL:ProposedDays(full)
+  local e = self:Get(full)
+  if e and e.status == 'expired' then
+    if e.endReason == 'expired' then return self:NextTier(e.days), (e.offense or 1) + 1, true end
+    return e.days, e.offense or 1, false
+  end
+  return self.settings.defaultDays, 1, false
+end
+
+local function roleName(role)
+  if role == 'TANK' then return 'Tank' elseif role == 'HEALER' then return 'Healer'
+  elseif role == 'DAMAGER' then return 'DPS' end
+end
+BL.RoleName = roleName
+
+function BL:CaptureContext(full, unit, source)
+  local ctx = { time = time() }
+  ctx.zone = GetRealZoneText and GetRealZoneText() or GetZoneText()
+  ctx.subzone = GetSubZoneText()
+  local iname, itype, _, diffName = GetInstanceInfo()
+  if itype and itype ~= 'none' then
+    ctx.instance, ctx.instanceType, ctx.difficulty = iname, itype, diffName
+  end
+  if C_ChallengeMode and C_ChallengeMode.GetActiveKeystoneInfo then
+    local ok, level, affixes = pcall(C_ChallengeMode.GetActiveKeystoneInfo)
+    if ok and type(level) == 'number' and level > 0 then
+      ctx.keyLevel = level
+      ctx.affixes = {}
+      for _, id in ipairs(affixes or {}) do
+        local n = C_ChallengeMode.GetAffixInfo and C_ChallengeMode.GetAffixInfo(id)
+        if n then ctx.affixes[#ctx.affixes + 1] = n end
+      end
+    end
+  end
+  ctx.method = source or (unit and 'target' or 'name')
+
+  ctx.inPerson = unit and true or false
+  if not unit then
+
+    local l = full and self.recent[full:lower()]
+    ctx.chatChannel = l and l[#l] and l[#l].ch
+  end
+  ctx.character = UnitName('player')
+  ctx.characterClass = select(2, UnitClass('player'))
+  local spec = GetSpecialization and GetSpecialization()
+  if spec then
+    local _, specName, _, _, role = GetSpecializationInfo(spec)
+    ctx.mySpec = specName and (specName .. ' ' .. (UnitClass('player') or '')) or nil
+    ctx.myRole = roleName(role)
+  end
+  if unit then
+    local className, classToken = UnitClass(unit)
+    ctx.className, ctx.class = className, classToken
+    ctx.race = UnitRace(unit)
+    ctx.level = UnitLevel(unit)
+    ctx.guild = GetGuildInfo(unit)
+    ctx.role = roleName(UnitGroupRolesAssigned(unit))
+  end
+  if not unit and full then
+    local l = self.recent[full:lower()]
+    local guid = l and l.guid
+    if guid and GetPlayerInfoByGUID then
+      local className, classToken, race = GetPlayerInfoByGUID(guid)
+      if classToken and classToken ~= '' then ctx.className, ctx.class, ctx.race = className, classToken, race end
+    end
+  end
+  if IsInGroup() then
+    ctx.group = {}
+    for _, u in ipairs(self:GroupUnits()) do
+      local n = self:UnitFullName(u)
+      if n then
+        local _, c = UnitClass(u)
+        ctx.group[#ctx.group + 1] = { name = n, class = c, role = roleName(UnitGroupRolesAssigned(u)), you = (u == 'player') or nil }
+      end
+    end
+  end
+  return ctx
+end
+
+function BL:WhereText(ctx)
+  if not ctx then return '' end
+  local kind = self:BlockType(ctx)
+  if kind ~= 'Target' then
+    return ctx.chatChannel and (kind .. ' · ' .. ctx.chatChannel) or kind
+  end
+  if ctx.keyLevel and ctx.instance then return ctx.instance .. ' +' .. ctx.keyLevel end
+  if ctx.instance then
+    return ctx.difficulty and ctx.difficulty ~= '' and (ctx.instance .. ' (' .. ctx.difficulty .. ')') or ctx.instance
+  end
+  return ctx.zone or ''
+end
+
+function BL:BlockType(ctx)
+  ctx = ctx or {}
+  local inPerson = ctx.inPerson
+  if inPerson == nil then inPerson = ctx.method == 'target' or ctx.method == 'menu' end
+  if inPerson then return 'Target' end
+  return ctx.method == 'name' and 'Name' or 'Chat'
+end
+
+function BL:DetailRows(ctx, e)
+  ctx = ctx or {}
+  local className = ctx.className
+  if not className and e and e.class then className = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[e.class] end
+  local date_ = self:DateText(ctx.time or (e and e.addedAt), true)
+  local level = ctx.level and ctx.level > 0 and tostring(ctx.level) or '-'
+  if self:BlockType(ctx) ~= 'Target' then
+    return {
+      { 'Date', date_ }, { 'Channel', ctx.chatChannel or '-' },
+      { 'Class', className or '-' }, { 'Race', ctx.race or '-' },
+      { 'Level', level }, { 'Guild', ctx.guild or '-' },
+    }
+  end
+  local groupSize = ctx.group and (#ctx.group - 1) or 0
+  return {
+    { 'Date', date_ }, { 'Zone', ctx.instance or ctx.zone or '-' },
+    { 'Instance', ctx.keyLevel and ('Mythic+ level ' .. ctx.keyLevel) or (ctx.instance and ctx.difficulty) or 'Open world' },
+    { 'Affixes', ctx.affixes and #ctx.affixes > 0 and table.concat(ctx.affixes, ', ') or '-' },
+    { 'Class', className and (className .. (ctx.role and (' · ' .. ctx.role) or '')) or '-' },
+    { 'Race / level', ctx.race and (ctx.race .. ' · ' .. level) or '-' },
+    { 'Guild', ctx.guild or '-' },
+    { 'Group', groupSize > 0 and ('with ' .. groupSize .. (groupSize == 1 and ' other' or ' others')) or 'not in a group' },
+  }
+end
+
+function BL:BlockedByText(ctx)
+  ctx = ctx or {}
+  local hex = 'ebebf2'
+  local c = ctx.characterClass and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS)[ctx.characterClass]
+  if c then hex = ('%02x%02x%02x'):format(c.r * 255, c.g * 255, c.b * 255) end
+  return 'Blocked by |cff' .. hex .. (ctx.character or '?') .. '|r'
+end
+
+function BL:DateText(t, withTime)
+  if not t then return '' end
+  local s = date('%b ', t) .. tonumber(date('%d', t)) .. date(' %Y', t)
+  if withTime then s = s .. date(', %H:%M', t) end
+  return s
+end
+
+BL.recent, BL.recentCount = {}, 0
+local CHANNEL_LABEL = {
+  CHAT_MSG_WHISPER = 'Whisper', CHAT_MSG_SAY = 'Say', CHAT_MSG_YELL = 'Yell',
+  CHAT_MSG_PARTY = 'Party', CHAT_MSG_PARTY_LEADER = 'Party', CHAT_MSG_RAID = 'Raid',
+  CHAT_MSG_RAID_LEADER = 'Raid', CHAT_MSG_RAID_WARNING = 'Raid Warning',
+  CHAT_MSG_INSTANCE_CHAT = 'Instance', CHAT_MSG_INSTANCE_CHAT_LEADER = 'Instance',
+  CHAT_MSG_GUILD = 'Guild', CHAT_MSG_OFFICER = 'Officer', CHAT_MSG_EMOTE = 'Emote',
+  CHAT_MSG_CHANNEL = 'Channel',
+}
+BL.CHANNEL_LABEL = CHANNEL_LABEL
+
+function BL:RecordMessage(event, msg, sender, channelBase, guid)
+  if not self.db then return end
+  local key = self:Key(sender)
+  if self.debug then
+    self:Print(('debug: %s from "%s" -> key "%s" (%s)'):format(event, tostring(sender), tostring(key), tostring(channelBase)))
+  end
+  if not key or self:IsBlocked(sender) or key == (self:MyFullName() or ''):lower() then return end
+  local list = self.recent[key]
+  if not list then
+
+    if self.recentCount >= 400 then
+      local cutoff = time() - 3600
+      for k, l in pairs(self.recent) do
+        if (l.last or 0) < cutoff then self.recent[k] = nil; self.recentCount = self.recentCount - 1 end
+      end
+    end
+    list = {}; self.recent[key] = list; self.recentCount = self.recentCount + 1
+  end
+  if event == 'CHAT_MSG_CHANNEL' and self.settings.ignoreGlobal then return end
+  local label = CHANNEL_LABEL[event] or 'Chat'
+  if event == 'CHAT_MSG_CHANNEL' and channelBase and channelBase ~= '' then label = channelBase end
+  local h, m = GetGameTime()
+  list[#list + 1] = { t = time(), st = ('%02d:%02d'):format(h, m), ch = label, msg = msg }
+  if type(guid) == 'string' and guid ~= '' then list.guid = guid end
+  if #list > self.MESSAGES_KEPT then table.remove(list, 1) end
+  list.last = time()
+end
+
+function BL:Add(full, unit, days, source, ctx)
+  full = self:FullName(full)
+  if not full then return end
+  if full:lower() == (self:MyFullName() or ''):lower() then self:Print("You can't blacklist yourself."); return end
+  local key, now = full:lower(), time()
+  local old = self.db.entries[key]
+  if old and old.status == 'active' then self:Print(full .. ' is already on your BlackList.'); return end
+
+  if unit and (self:UnitFullName(unit) or ''):lower() ~= key then unit = nil end
+  unit = unit or self:FindUnit(full)
+  if unit then full = self:UnitFullName(unit) or full end
+  local proposed, offense, forced = self:ProposedDays(full)
+
+  if forced or days == nil then days = proposed end
+  ctx = ctx or self:CaptureContext(full, unit, source)
+  local e = {
+    name = full, status = 'active', addedAt = now, days = days,
+    expiresAt = days > 0 and (now + days * DAY) or nil,
+    offense = offense, ctx = ctx, class = ctx.class,
+  }
+  if old then
+    e.class = e.class or old.class
+    e.prev = old.prev or {}
+    table.insert(e.prev, 1, { addedAt = old.addedAt, days = old.days, where = self:WhereText(old.ctx), endedAt = old.endedAt, endReason = old.endReason })
+  end
+  local msgs = self.recent[key]
+  if msgs and #msgs > 0 then
+    e.messages = {}
+    for i, m in ipairs(msgs) do e.messages[i] = { t = m.t, st = m.st, ch = m.ch, msg = m.msg } end
+  end
+  self.recent[key] = nil
+  self.db.entries[key] = e
+  if self.whoPending and self.whoPending.ctx == ctx then
+    self.whoPending.e = e
+  elseif not unit and (not ctx.level or not ctx.guild) then
+    self:LookupWho(full, ctx, e)
+  end
+  self:Print(('%s blocked (%s).'):format(full, self:DurationText(days)))
+  self:Changed()
+  return e
+end
+
+function BL:SetDuration(e, days)
+  if not e then return end
+  e.days = days
+  e.expiresAt = days > 0 and (e.addedAt + days * DAY) or nil
+  self:Expire()
+  self:Changed()
+end
+
+function BL:Release(e)
+  if not e or e.status ~= 'active' then return end
+  e.status, e.endedAt, e.endReason = 'expired', time(), 'released'
+  self:Changed()
+end
+
+function BL:Delete(e)
+  if not e then return end
+  self.db.entries[e.name:lower()] = nil
+  self:Changed()
+end
+
+function BL:Expire()
+  if not self.db then return end
+  local now, changed = time(), false
+  local keep = (self.settings.expiredKeepDays or 90) * DAY
+  for key, e in pairs(self.db.entries) do
+    if e.status == 'active' and e.expiresAt and e.expiresAt <= now then
+      e.status, e.endedAt, e.endReason = 'expired', e.expiresAt, 'expired'
+      changed = true
+    end
+    if e.status == 'expired' and (e.endedAt or 0) + keep <= now then
+      self.db.entries[key] = nil
+      changed = true
+    end
+  end
+  if changed then self:Changed() end
+end
+
+function BL:DurationText(days)
+  if days == 0 then return 'Permanent' end
+  return days .. (days == 1 and ' day' or ' days')
+end
+
+function BL:LeftText(e)
+  if not e.expiresAt then return 'Permanent' end
+  local left = e.expiresAt - time()
+  if left <= 0 then return 'ending' end
+  if left < DAY then return math.ceil(left / 3600) .. ' h' end
+  local d = math.ceil(left / DAY)
+  return d .. (d == 1 and ' day' or ' days')
+end
+
+function BL:Entries(status, filter)
+  local out = {}
+  filter = filter and filter ~= '' and filter:lower() or nil
+  for key, e in pairs(self.db.entries) do
+    if e.status == status and (not filter or key:find(filter, 1, true)) then out[#out + 1] = e end
+  end
+  if status == 'active' then
+    table.sort(out, function(a, b) return (a.addedAt or 0) > (b.addedAt or 0) end)
+  else
+    table.sort(out, function(a, b) return (a.endedAt or 0) > (b.endedAt or 0) end)
+  end
+  return out
+end
+
+function BL:Count(status)
+  local n = 0
+  for _, e in pairs(self.db.entries) do if e.status == status then n = n + 1 end end
+  return n
+end
+
+function BL:FillFromUnit(unit)
+  local full = self:UnitFullName(unit)
+  local e = full and self:Get(full)
+  if not e or (e.class and e.ctx and e.ctx.race) then return end
+  local className, classToken = UnitClass(unit)
+  e.class = e.class or classToken
+  e.ctx = e.ctx or {}
+  e.ctx.className = e.ctx.className or className
+  e.ctx.class = e.ctx.class or classToken
+  e.ctx.race = e.ctx.race or UnitRace(unit)
+  e.ctx.level = e.ctx.level or UnitLevel(unit)
+  e.ctx.guild = e.ctx.guild or GetGuildInfo(unit)
+  self:Changed()
+end
+
+function BL:LookupWho(full, ctx, e)
+  if not SendWho or not GetWhoInfo or not SetWhoToUI or self.whoPending then return end
+  local short = full and full:match('^[^%-]+')
+  if not short then return end
+  self.whoPending = { ctx = ctx, e = e, short = short:lower() }
+
+  if FriendsFrame then FriendsFrame:UnregisterEvent('WHO_LIST_UPDATE') end
+  SetWhoToUI(1)
+  SendWho('n-"' .. short .. '"')
+  C_Timer.After(6, function() BL:FinishWho() end)
+end
+
+function BL:FinishWho()
+  if not self.whoPending then return end
+  self.whoPending = nil
+  SetWhoToUI(0)
+  if FriendsFrame then FriendsFrame:RegisterEvent('WHO_LIST_UPDATE') end
+end
+
+function BL:OnWho()
+  local p = self.whoPending
+  if not p then return end
+  for i = 1, (GetNumWhoResults and GetNumWhoResults() or 0) do
+    local name, guild, level, race, className, _, classToken = GetWhoInfo(i)
+    if name and (name:match('^[^%-]+') or ''):lower() == p.short then
+      local ctx = p.ctx
+      if level and level > 0 then ctx.level = level end
+      if guild and guild ~= '' then ctx.guild = guild end
+      ctx.race = ctx.race or race
+      ctx.className = ctx.className or className
+      if classToken and classToken ~= '' then ctx.class = ctx.class or classToken end
+      if p.e then p.e.class = p.e.class or ctx.class end
+      self:Changed()
+      if self.RefreshAddDetails then self:RefreshAddDetails(ctx) end
+      break
+    end
+  end
+  self:FinishWho()
+end
+
+function BL:Changed()
+  if self.Refresh then self:Refresh() end
+end
+
+local boot = CreateFrame('Frame')
+boot:RegisterEvent('ADDON_LOADED')
+boot:RegisterEvent('PLAYER_LOGIN')
+boot:SetScript('OnEvent', function(self, event, arg1)
+  if event == 'ADDON_LOADED' and arg1 == ADDON then
+    BL:InitDB()
+  elseif event == 'PLAYER_LOGIN' then
+    BL:Expire()
+    C_Timer.NewTicker(60, function() BL:Expire() end)
+    if BL.InstallGuard then BL:InstallGuard() end
+    if BL.InstallUI then BL:InstallUI() end
+  end
+end)
+
+SLASH_BLACKLIST1, SLASH_BLACKLIST2 = '/bl', '/blacklist'
+SlashCmdList.BLACKLIST = function(input)
+  input = (input or ''):gsub('^%s+', ''):gsub('%s+$', '')
+  local cmd, rest = input:match('^(%S+)%s*(.*)$')
+  cmd = cmd and cmd:lower()
+  if cmd == 'add' then
+    if rest ~= '' then BL:RequestAdd(rest) else BL:RequestAdd(BL:UnitFullName('target'), 'target') end
+  elseif cmd == 'remove' and rest ~= '' then
+    local e = BL:Get(rest)
+    if e then BL:Release(e); BL:Print(e.name .. ' released.') else BL:Print('Not on your BlackList: ' .. rest) end
+  elseif cmd == 'debug' then
+    BL.debug = not BL.debug
+    BL:Print('Debug ' .. (BL.debug and 'on: every chat line BlackList records is printed.' or 'off.'))
+  elseif cmd == 'seen' then
+
+    if rest == '' then BL:Print(('Remembering messages from %d players.'):format(BL.recentCount)); return end
+    local full = BL:FullName(rest)
+    local l = full and BL.recent[full:lower()]
+    if not l or #l == 0 then BL:Print('No messages remembered from ' .. (full or rest) .. '.'); return end
+    BL:Print(('%d messages remembered from %s:'):format(#l, full))
+    for _, m in ipairs(l) do print(('   %s %s  %s'):format(m.ch or '', date('%H:%M', m.t or 0), m.msg or '')) end
+  elseif cmd == 'config' or cmd == 'settings' then
+    BL:ToggleSettings()
+  else
+    BL:Toggle()
+  end
+end

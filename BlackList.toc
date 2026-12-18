@@ -1,0 +1,10 @@
+## Interface: 70300
+## Title: BlackList
+## Notes: cya loser, wouldn't wanna be ya.
+## Author: sixthxz
+## Version: 1.0.0
+## SavedVariables: BlackListDB
+Core.lua
+Guard.lua
+UI.lua
+Settings.lua
