@@ -1,0 +1,342 @@
+local _, BL = ...
+
+-- List your Mythic Keystone in one step: drop it on the Mythic Keystone bar in Premade Groups, or click it
+-- to use the one in your bags. The group gets the right dungeon and a title every Vetted reads
+-- ("+14 NL"), then is listed as Blizzard's own "List Group" would.
+
+local KEYSTONE = 138019 -- Legion's Mythic Keystone item
+local ICON = 'Interface\\Icons\\INV_Relics_Hourglass'
+
+local function bagKeystone()
+  for bag = 0, NUM_BAG_SLOTS or 4 do
+    for slot = 1, GetContainerNumSlots(bag) do
+      if GetContainerItemID(bag, slot) == KEYSTONE then return GetContainerItemLink(bag, slot) end
+    end
+  end
+end
+
+-- The keystone's dungeon and level, read from its link ("[Keystone: Maw of Souls]") and tooltip
+-- (the line with "Level 14").
+local scan
+local function readKeystone(link)
+  local dungeon = link and link:match('%[Keystone: (.-)%]')
+  if not dungeon then return nil end
+  -- On this server the link already carries the level: "[Keystone: Halls of Valor (6)]".
+  local name, inLink = dungeon:match('^(.-)%s*%((%d+)%)$')
+  if name then return name, tonumber(inLink) end
+  scan = scan or CreateFrame('GameTooltip', 'VettedScanTip', nil, 'GameTooltipTemplate')
+  scan:SetOwner(WorldFrame, 'ANCHOR_NONE')
+  scan:SetHyperlink(link)
+  local level
+  for i = 1, scan:NumLines() do
+    local line = _G['VettedScanTipTextLeft' .. i]
+    level = line and (line:GetText() or ''):match('[Ll]evel%s+(%d+)')
+    if level then break end
+  end
+  scan:Hide()
+  return dungeon, tonumber(level)
+end
+
+-- The Mythic Keystone activity of a dungeon. Keystones and activities may name it differently
+-- ("Return to Karazhan: Lower" and "Lower Karazhan"): then every word of the activity's name
+-- must be in the keystone's.
+local function keystoneActivity(dungeon)
+  local want = dungeon:lower()
+  local loose
+  for _, id in ipairs(C_LFGList.GetAvailableActivities() or {}) do
+    local full = C_LFGList.GetActivityInfo(id)
+    local name = type(full) == 'string' and full:match('^(.-)%s*%(Mythic Keystone%)%s*$')
+    if name then
+      if name:lower() == want then return id, name end
+      local all = true
+      for word in name:lower():gmatch('%a+') do
+        if not want:find(word, 1, true) then all = false; break end
+      end
+      if all and not loose then loose = { id, name } end
+    end
+  end
+  if loose then return loose[1], loose[2] end
+end
+
+-- The item level to ask for: the tier of the key's level, never above your own equipped item
+-- level, or the group finder refuses the listing.
+local TIER_FROM = { 2, 5, 10, 15, 20 }
+local function requiredIlvl(level)
+  if not BL.settings.keyIlvl or not level then return 0 end
+  local want = 0
+  for i, from in ipairs(TIER_FROM) do
+    if level >= from then want = BL.settings.ilvlTiers[i] or want end
+  end
+  local _, equipped = GetAverageItemLevel()
+  return math.max(0, math.min(want, math.floor(equipped or 0)))
+end
+BL.RequiredIlvl = requiredIlvl
+
+local function listKey(dungeon, level)
+  if IsInGroup() and not UnitIsGroupLeader('player') then BL:Print('Only the group leader can list the group.'); return end
+  if C_LFGList.GetActiveEntryInfo() then BL:Print('You already have a group listed.'); return end
+  local activityID, name = keystoneActivity(dungeon)
+  if not activityID then BL:Print('Could not find the group finder entry for ' .. dungeon .. '.'); return end
+  local abbr = BL.DUNGEON_ABBR and BL.DUNGEON_ABBR[name] or name
+  local title = level and ('+%d %s'):format(level, abbr) or abbr
+  -- activity, title, item level, honor level, voice chat, description, auto accept, private
+  local ilvl = requiredIlvl(level)
+  C_LFGList.CreateListing(activityID, title, ilvl, 0, '', '', false, false)
+  BL:Print(ilvl > 0 and ('Listed %s, item level %d.'):format(title, ilvl) or ('Listed %s.'):format(title))
+end
+
+function BL:ListKeystone(link)
+  link = link or bagKeystone()
+  if not link then self:Print('No Mythic Keystone in your bags.'); return end
+  local dungeon, level = readKeystone(link)
+  if not dungeon then self:Print('Could not read that keystone.'); return end
+  listKey(dungeon, level)
+end
+
+-- The keys of the rest of the group. Members with Vetted tell each other theirs; a keystone
+-- linked in party chat is kept too, for members without it.
+local PREFIX = 'Vetted'
+local party = {} -- full name -> { dungeon, level, linked }
+if RegisterAddonMessagePrefix then RegisterAddonMessagePrefix(PREFIX) end
+
+local function sendMine(force)
+  if not IsInGroup(LE_PARTY_CATEGORY_HOME) then return end
+  local dungeon, level = readKeystone(bagKeystone())
+  local msg = dungeon and ('K;%d;%s'):format(level or 0, dungeon) or 'K;0;'
+  if msg ~= BL.sentKey or force then
+    BL.sentKey = msg
+    SendAddonMessage(PREFIX, msg, 'PARTY')
+  end
+end
+
+local function members()
+  local list = {}
+  for i = 1, GetNumSubgroupMembers() do
+    local name = BL:UnitFullName('party' .. i)
+    if name then list[#list + 1] = name end
+  end
+  return list
+end
+
+-- Your key first, then the group's, in party order.
+function BL:GroupKeys()
+  local keys = {}
+  local dungeon, level = readKeystone(bagKeystone())
+  if dungeon then keys[1] = { dungeon = dungeon, level = level } end
+  if IsInGroup() then
+    for _, name in ipairs(members()) do
+      local k = party[name]
+      if k and k.dungeon then keys[#keys + 1] = { dungeon = k.dungeon, level = k.level, owner = name, linked = k.linked } end
+    end
+  end
+  return keys
+end
+
+local events = CreateFrame('Frame')
+events:RegisterEvent('CHAT_MSG_ADDON')
+events:RegisterEvent('CHAT_MSG_PARTY')
+events:RegisterEvent('CHAT_MSG_PARTY_LEADER')
+events:RegisterEvent('GROUP_ROSTER_UPDATE')
+events:RegisterEvent('BAG_UPDATE_DELAYED')
+events:SetScript('OnEvent', function(_, event, a1, a2, a3, a4)
+  if event == 'CHAT_MSG_ADDON' then
+    if a1 ~= PREFIX then return end
+    local sender = BL:FullName(a4)
+    if not sender or sender == BL:MyFullName() then return end
+    if a2 == 'Q' then
+      sendMine(true)
+    else
+      local level, dungeon = a2:match('^K;(%d+);(.*)$')
+      if level then
+        party[sender] = dungeon ~= '' and { dungeon = dungeon, level = tonumber(level) > 0 and tonumber(level) or nil } or nil
+      end
+    end
+  elseif event == 'CHAT_MSG_PARTY' or event == 'CHAT_MSG_PARTY_LEADER' then
+    local link = a1 and a1:match('(|c%x+|Hitem:138019:.-|h.-|h|r)')
+    local sender = BL:FullName(a2)
+    if link and sender and sender ~= BL:MyFullName() then
+      local dungeon, level = readKeystone(link)
+      local known = party[sender]
+      if dungeon and not (known and not known.linked) then party[sender] = { dungeon = dungeon, level = level, linked = true } end
+    end
+  elseif event == 'GROUP_ROSTER_UPDATE' then
+    if not IsInGroup() then wipe(party); BL.sentKey = nil; BL.askedKeys = nil; return end
+    local here = {}
+    for _, name in ipairs(members()) do here[name] = true end
+    for name in pairs(party) do if not here[name] then party[name] = nil end end
+    if not BL.askedKeys and IsInGroup(LE_PARTY_CATEGORY_HOME) then
+      BL.askedKeys = true
+      SendAddonMessage(PREFIX, 'Q', 'PARTY')
+    end
+    sendMine(true)
+  elseif event == 'BAG_UPDATE_DELAYED' then
+    sendMine()
+  end
+end)
+
+-- A "Mythic Keystone" bar under the Premade Groups categories, made like Blizzard's own
+-- (Questing, Dungeons...): drop the keystone on it, or click it to list the one in your bags.
+-- Which setting shows or hides a Blizzard category button. Raids come twice (Legion, Legacy):
+-- the label tells them apart.
+local function categoryKey(b)
+  local text = b.Label and b.Label:GetText() or ''
+  local id = b.categoryID
+  if text:find('Legacy') then return 'catRaidsLegacy' end
+  if id == 3 or text:find('Raid') then return 'catRaidsLegion' end
+  if id == 1 or text:find('Quest') then return 'catQuesting' end
+  if id == 2 or text:find('Dungeon') then return 'catDungeons' end
+  if text:find('Scenario') then return 'catScenarios' end
+  if id == 6 or text:find('Custom') then return 'catCustom' end
+end
+
+local function categoryShown(key)
+  return BL.settings[key] ~= false
+end
+
+-- Put the keystone bar first, hide the categories the player turned off, close the gaps, and
+-- make the buttons a little shorter when more than Blizzard's six have to fit. Runs after every
+-- Blizzard update of the category page.
+local ROOM = 6 -- buttons the page has room for at their normal height
+local base, gap, height
+local function layout()
+  local parent = LFGListFrame.CategorySelection
+  local buttons = parent.CategoryButtons or {}
+  if not buttons[1] then return end
+  if not base then
+    base = { buttons[1]:GetPoint(1) }
+    gap = buttons[2] and select(5, buttons[2]:GetPoint(1)) or -3
+    height = buttons[1]:GetHeight()
+  end
+  local bar = BL.keystoneBar
+  local visible = {}
+  if bar then
+    bar:SetShown(BL.settings.keystoneBar ~= false)
+    if bar:IsShown() then visible[1] = bar end
+  end
+  for _, b in ipairs(buttons) do
+    if b:IsShown() then
+      local key = categoryKey(b)
+      if key and not categoryShown(key) then b:Hide() else visible[#visible + 1] = b end
+    end
+  end
+  local h = height
+  if #visible > ROOM then h = math.floor((ROOM * height + (ROOM - #visible) * math.abs(gap)) / #visible) end
+  for i, b in ipairs(visible) do
+    b:SetSize(buttons[1]:GetWidth(), h)
+    b:ClearAllPoints()
+    if i == 1 then b:SetPoint(unpack(base)) else b:SetPoint('TOP', visible[i - 1], 'BOTTOM', 0, gap) end
+  end
+  -- A hidden category can't stay selected.
+  local sel = parent.selectedCategory
+  if sel and type(LFGListCategorySelection_SelectCategory) == 'function' then
+    local still, first
+    for _, b in ipairs(visible) do
+      if b ~= bar then
+        first = first or b
+        if b.categoryID == sel and b.filters == parent.selectedFilters then still = true end
+      end
+    end
+    if first and not still then LFGListCategorySelection_SelectCategory(parent, first.categoryID, first.filters) end
+  end
+end
+
+function BL:RefreshCategories()
+  local parent = LFGListFrame and LFGListFrame.CategorySelection
+  if not parent or not BL.keystoneBar then return end
+  if parent:IsShown() and type(LFGListCategorySelection_UpdateCategoryButtons) == 'function' then
+    LFGListCategorySelection_UpdateCategoryButtons(parent)
+  else
+    layout()
+  end
+end
+
+local function build()
+  local parent = LFGListFrame and LFGListFrame.CategorySelection
+  if not parent or BL.keystoneBar then return end
+  local ok, b = pcall(CreateFrame, 'Button', 'VettedKeystoneBar', parent, 'LFGListCategoryTemplate')
+  if not ok then b = CreateFrame('Button', 'VettedKeystoneBar', parent) end
+  if b.Icon and b.Icon.SetAtlas then b.Icon:SetAtlas('groupfinder-button-dungeons') end
+  if not b.Label then
+    b.Label = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    b.Label:SetPoint('LEFT', 14, 0)
+  end
+  b.Label:SetText('List My Key')
+  b.key = b:CreateTexture(nil, 'OVERLAY'); b.key:SetSize(22, 22); b.key:SetPoint('RIGHT', -10, 0); b.key:SetTexture(ICON)
+  if b.SelectedTexture then b.SelectedTexture:Hide() end
+  b:RegisterForClicks('LeftButtonUp')
+  local function drop()
+    local kind, itemID, link = GetCursorInfo()
+    if kind == 'item' and itemID == KEYSTONE then
+      ClearCursor()
+      BL:ListKeystone(link)
+      return true
+    end
+  end
+  b:SetScript('OnReceiveDrag', drop)
+  b:SetScript('OnClick', function(self) if not drop() then BL:ListMyKey(self) end end)
+  b:SetScript('OnEnter', function(self)
+    GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+    local dungeon, level = readKeystone(bagKeystone())
+    if dungeon then
+      GameTooltip:SetText(level and ('List My Key: %s (%d)'):format(dungeon, level) or ('List My Key: ' .. dungeon))
+    else
+      GameTooltip:SetText('List My Key: no keystone in your bags')
+    end
+    GameTooltip:Show()
+  end)
+  b:SetScript('OnLeave', function() GameTooltip:Hide() end)
+  BL.keystoneBar = b
+  layout()
+  if type(LFGListCategorySelection_UpdateCategoryButtons) == 'function' then
+    hooksecurefunc('LFGListCategorySelection_UpdateCategoryButtons', layout)
+  end
+end
+
+-- List your key, or pick one of the group's from a menu under anchor.
+function BL:ListMyKey(anchor)
+  local keys = self:GroupKeys()
+  if #keys == 0 then self:Print('Nobody in your group has a Mythic Keystone you can see.'); return end
+  -- Only your own key is listed in one click; someone else's is always picked from the menu.
+  if #keys == 1 and not keys[1].owner then listKey(keys[1].dungeon, keys[1].level); return end
+  self:KeyMenu(anchor, keys)
+end
+
+-- The keys to choose from, under the bar.
+function BL:KeyMenu(anchor, keys)
+  local m = self.keyMenu
+  if not m then
+    m = CreateFrame('Frame', nil, UIParent)
+    m:SetFrameStrata('DIALOG'); m:EnableMouse(true)
+    BL.Panel(m, 8)
+    m.rows = {}
+    self.keyMenu = m
+  elseif m:IsShown() then
+    m:Hide(); return
+  end
+  local h = 26
+  for i, k in ipairs(keys) do
+    local r = m.rows[i]
+    if not r then
+      r = CreateFrame('Button', nil, m); r:SetHeight(h)
+      r:SetPoint('TOPLEFT', 6, -6 - (i - 1) * h); r:SetPoint('TOPRIGHT', -6, -6 - (i - 1) * h)
+      r.hl = r:CreateTexture(nil, 'HIGHLIGHT'); r.hl:SetAllPoints(); r.hl:SetColorTexture(1, 1, 1, 0.08)
+      r.key = BL.Text(r, 13); r.key:SetPoint('LEFT', 8, 0)
+      r.who = BL.Text(r, 12, BL.COLORS.sub, 'RIGHT'); r.who:SetPoint('RIGHT', -8, 0)
+      m.rows[i] = r
+    end
+    r.key:SetText(k.level and ('%s (%d)'):format(k.dungeon, k.level) or k.dungeon)
+    r.who:SetText(k.owner and (Ambiguate(k.owner, 'short') .. (k.linked and ' (linked)' or '')) or 'You')
+    r:SetScript('OnClick', function() m:Hide(); listKey(k.dungeon, k.level) end)
+    r:Show()
+  end
+  for i = #keys + 1, #m.rows do m.rows[i]:Hide() end
+  m:SetParent(anchor:GetParent()); m:SetFrameStrata('DIALOG'); m:SetFrameLevel(anchor:GetFrameLevel() + 10)
+  m:ClearAllPoints()
+  m:SetPoint('TOPLEFT', anchor, 'BOTTOMLEFT', 0, -2)
+  m:SetSize(math.max(anchor:GetWidth(), 260), 12 + #keys * h)
+  m:Show()
+end
+
+function BL:InstallKeystone()
+  if LFGListFrame then build() end
+end

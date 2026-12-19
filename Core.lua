@@ -1,5 +1,5 @@
 local ADDON, BL = ...
-_G.BlackList = BL
+_G.Vetted = BL
 
 local DAY = 86400
 BL.DAY = DAY
@@ -18,9 +18,18 @@ local DEFAULTS = {
   minimapAngle = 200,
   expiredKeepDays = 90,
   ignoreGlobal = false,
+  keysLFG = true,
+  keysWorld = false,
+  lfgMythic = true, -- dungeon groups shown in Premade Groups, by difficulty (Mythic+ always)
+  lfgHeroic = true,
+  lfgNormal = true,
+  keystoneBar = true, lfgCoreOnly = false,
+  keyIlvl = true,
+  catQuesting = true, catDungeons = true, catScenarios = true,
+  catRaidsLegion = true, catRaidsLegacy = true, catCustom = true,
 }
 
-function BL:Print(msg) print('|cff1fb8f5BlackList:|r ' .. tostring(msg)) end
+function BL:Print(msg) print('|cffd6333fVetted:|r ' .. tostring(msg)) end
 
 local function myRealm()
   local r = GetNormalizedRealmName and GetNormalizedRealmName()
@@ -83,13 +92,23 @@ function BL:FindUnit(full)
 end
 
 function BL:InitDB()
-  BlackListDB = BlackListDB or {}
-  local db = BlackListDB
+  -- The addon was called BlackList: its saved data moves to the new name once.
+  if not VettedDB and BlackListDB then VettedDB = BlackListDB end
+  BlackListDB = nil
+  VettedDB = VettedDB or {}
+  local db = VettedDB
   db.version = 1
   db.entries = db.entries or {}
   db.settings = db.settings or {}
   for k, v in pairs(DEFAULTS) do
     if db.settings[k] == nil then db.settings[k] = v end
+  end
+  -- Item level to ask for by key level: +2, +5, +10, +15, +20.
+  -- Patch 7.0: the item level cap is 895. Tiers left at the first, too high defaults are replaced.
+  local t = db.settings.ilvlTiers
+  if type(t) ~= 'table' or (t[1] == 880 and t[2] == 900 and t[3] == 915 and t[4] == 930 and t[5] == 940)
+      or (t[1] == 840 and t[2] == 850 and t[3] == 860 and t[4] == 870 and t[5] == 880) then
+    db.settings.ilvlTiers = { 840, 850, 870, 875, 880 }
   end
   self.db, self.settings = db, db.settings
 
@@ -192,17 +211,30 @@ function BL:CaptureContext(full, unit, source)
       if classToken and classToken ~= '' then ctx.className, ctx.class, ctx.race = className, classToken, race end
     end
   end
-  if IsInGroup() then
-    ctx.group = {}
+  -- The group is kept only when the blocked player is in it: other groupmates had nothing to do with it.
+  if IsInGroup() and full then
+    local group, key, with = {}, full:lower(), false
     for _, u in ipairs(self:GroupUnits()) do
       local n = self:UnitFullName(u)
       if n then
         local _, c = UnitClass(u)
-        ctx.group[#ctx.group + 1] = { name = n, class = c, role = roleName(UnitGroupRolesAssigned(u)), you = (u == 'player') or nil }
+        group[#group + 1] = { name = n, class = c, role = roleName(UnitGroupRolesAssigned(u)), you = (u == 'player') or nil }
+        if n:lower() == key then with = true end
       end
     end
+    if with then ctx.group = group end
   end
   return ctx
+end
+
+-- The saved group, only if the blocked player was in it (older blocks kept the group either way).
+function BL:SharedGroup(ctx, full)
+  if not ctx or not ctx.group then return nil end
+  if not full then return ctx.group end
+  local key = full:lower()
+  for _, m in ipairs(ctx.group) do
+    if m.name and m.name:lower() == key then return ctx.group end
+  end
 end
 
 function BL:WhereText(ctx)
@@ -233,13 +265,15 @@ function BL:DetailRows(ctx, e)
   local date_ = self:DateText(ctx.time or (e and e.addedAt), true)
   local level = ctx.level and ctx.level > 0 and tostring(ctx.level) or '-'
   if self:BlockType(ctx) ~= 'Target' then
+    -- Blocked by name or from chat: what is missing fills in the first time you see them.
+    local unseen = (ctx.inPerson or ctx.seen) and '-' or '|cff8a8a96not seen yet|r'
     return {
       { 'Date', date_ }, { 'Channel', ctx.chatChannel or '-' },
-      { 'Class', className or '-' }, { 'Race', ctx.race or '-' },
-      { 'Level', level }, { 'Guild', ctx.guild or '-' },
+      { 'Class', className or unseen }, { 'Race', ctx.race or unseen },
+      { 'Level', ctx.level and ctx.level > 0 and level or unseen }, { 'Guild', ctx.guild or unseen },
     }
   end
-  local groupSize = ctx.group and (#ctx.group - 1) or 0
+  local group = self:SharedGroup(ctx, e and e.name)
   return {
     { 'Date', date_ }, { 'Zone', ctx.instance or ctx.zone or '-' },
     { 'Instance', ctx.keyLevel and ('Mythic+ level ' .. ctx.keyLevel) or (ctx.instance and ctx.difficulty) or 'Open world' },
@@ -247,7 +281,7 @@ function BL:DetailRows(ctx, e)
     { 'Class', className and (className .. (ctx.role and (' · ' .. ctx.role) or '')) or '-' },
     { 'Race / level', ctx.race and (ctx.race .. ' · ' .. level) or '-' },
     { 'Guild', ctx.guild or '-' },
-    { 'Group', groupSize > 0 and ('with ' .. groupSize .. (groupSize == 1 and ' other' or ' others')) or 'not in a group' },
+    { 'Group', group and ('in your group (' .. #group .. ' players)') or 'not in your group' },
   }
 end
 
@@ -295,12 +329,13 @@ function BL:RecordMessage(event, msg, sender, channelBase, guid)
     end
     list = {}; self.recent[key] = list; self.recentCount = self.recentCount + 1
   end
+  -- Keep who they are (class, race) even when global-channel messages themselves are not kept.
+  if type(guid) == 'string' and guid ~= '' then list.guid = guid end
   if event == 'CHAT_MSG_CHANNEL' and self.settings.ignoreGlobal then return end
   local label = CHANNEL_LABEL[event] or 'Chat'
   if event == 'CHAT_MSG_CHANNEL' and channelBase and channelBase ~= '' then label = channelBase end
   local h, m = GetGameTime()
   list[#list + 1] = { t = time(), st = ('%02d:%02d'):format(h, m), ch = label, msg = msg }
-  if type(guid) == 'string' and guid ~= '' then list.guid = guid end
   if #list > self.MESSAGES_KEPT then table.remove(list, 1) end
   list.last = time()
 end
@@ -421,7 +456,7 @@ end
 function BL:FillFromUnit(unit)
   local full = self:UnitFullName(unit)
   local e = full and self:Get(full)
-  if not e or (e.class and e.ctx and e.ctx.race) then return end
+  if not e or (e.ctx and e.ctx.seen) then return end
   local className, classToken = UnitClass(unit)
   e.class = e.class or classToken
   e.ctx = e.ctx or {}
@@ -430,6 +465,7 @@ function BL:FillFromUnit(unit)
   e.ctx.race = e.ctx.race or UnitRace(unit)
   e.ctx.level = e.ctx.level or UnitLevel(unit)
   e.ctx.guild = e.ctx.guild or GetGuildInfo(unit)
+  e.ctx.seen = true
   self:Changed()
 end
 
@@ -461,6 +497,7 @@ function BL:OnWho()
       local ctx = p.ctx
       if level and level > 0 then ctx.level = level end
       if guild and guild ~= '' then ctx.guild = guild end
+      ctx.seen = true
       ctx.race = ctx.race or race
       ctx.className = ctx.className or className
       if classToken and classToken ~= '' then ctx.class = ctx.class or classToken end
@@ -487,12 +524,15 @@ boot:SetScript('OnEvent', function(self, event, arg1)
     BL:Expire()
     C_Timer.NewTicker(60, function() BL:Expire() end)
     if BL.InstallGuard then BL:InstallGuard() end
+    if BL.InstallKeys then BL:InstallKeys() end
+    if BL.InstallKeystone then BL:InstallKeystone() end
     if BL.InstallUI then BL:InstallUI() end
   end
 end)
 
-SLASH_BLACKLIST1, SLASH_BLACKLIST2 = '/bl', '/blacklist'
-SlashCmdList.BLACKLIST = function(input)
+-- /bl and /blacklist stay from when the addon was BlackList.
+SLASH_VETTED1, SLASH_VETTED2, SLASH_VETTED3, SLASH_VETTED4 = '/vetted', '/vt', '/bl', '/blacklist'
+SlashCmdList.VETTED = function(input)
   input = (input or ''):gsub('^%s+', ''):gsub('%s+$', '')
   local cmd, rest = input:match('^(%S+)%s*(.*)$')
   cmd = cmd and cmd:lower()
@@ -503,7 +543,7 @@ SlashCmdList.BLACKLIST = function(input)
     if e then BL:Release(e); BL:Print(e.name .. ' released.') else BL:Print('Not on your BlackList: ' .. rest) end
   elseif cmd == 'debug' then
     BL.debug = not BL.debug
-    BL:Print('Debug ' .. (BL.debug and 'on: every chat line BlackList records is printed.' or 'off.'))
+    BL:Print('Debug ' .. (BL.debug and 'on: every chat line Vetted records is printed.' or 'off.'))
   elseif cmd == 'seen' then
 
     if rest == '' then BL:Print(('Remembering messages from %d players.'):format(BL.recentCount)); return end
@@ -512,6 +552,12 @@ SlashCmdList.BLACKLIST = function(input)
     if not l or #l == 0 then BL:Print('No messages remembered from ' .. (full or rest) .. '.'); return end
     BL:Print(('%d messages remembered from %s:'):format(#l, full))
     for _, m in ipairs(l) do print(('   %s %s  %s'):format(m.ch or '', date('%H:%M', m.t or 0), m.msg or '')) end
+  elseif cmd == 'key' and BL.ListKeystone then
+    BL:ListKeystone()
+  elseif cmd == 'titles' and BL.TitlesCommand then
+    BL:TitlesCommand(rest:lower())
+  elseif cmd == 'guide' and BL.LaunchGuide then
+    BL:LaunchGuide()
   elseif cmd == 'config' or cmd == 'settings' then
     BL:ToggleSettings()
   else

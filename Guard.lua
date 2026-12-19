@@ -29,7 +29,7 @@ end
 function BL:Announce(text)
   if not self.settings.announce then return end
   local channel = groupChannel()
-  if channel then SendChatMessage('[BlackList] ' .. text, channel) end
+  if channel then SendChatMessage('[Vetted] ' .. text, channel) end
 end
 
 local roster, announced, inGroup = {}, {}, false

@@ -1,21 +1,74 @@
-local _, BL = ...
+local ADDON, BL = ...
 
 local FONT = STANDARD_TEXT_FONT
 local WHITE = 'Interface\\Buttons\\WHITE8x8'
+-- Our own antialiased circles (Media/circleN.tga): each corner uses the size closest to its radius,
+-- so WoW barely scales it and the edge stays smooth.
+local MEDIA = 'Interface\\AddOns\\' .. ADDON .. '\\Media\\'
+local CIRCLE = MEDIA .. 'circle64'
+local function circleFor(r) return MEDIA .. (r <= 5 and 'circle8' or r <= 20 and 'circle32' or 'circle64') end
+BL.CIRCLE = CIRCLE
+BL.CircleFor = circleFor
+local GEAR = 'Interface\\WorldMap\\Gear_64Grey'
 local C = {
-  bg = { 0.071, 0.071, 0.098, 0.97 }, chrome = { 0.09, 0.09, 0.125, 1 }, deep = { 0.055, 0.055, 0.078, 1 },
-  card = { 0.10, 0.10, 0.14, 1 }, input = { 0.17, 0.19, 0.26, 1 },
-  accent = { 0.12, 0.72, 0.96 }, text = { 0.92, 0.92, 0.95 }, sub = { 0.64, 0.64, 0.68 },
-  danger = { 0.72, 0.23, 0.23 }, warn = { 1, 0.72, 0.30 },
+  -- Vetted is red: crimson accent, near-black panels with a faint warm tint.
+  bg = { 0.078, 0.063, 0.067, 1 }, chrome = { 0.10, 0.075, 0.08, 1 }, deep = { 0.06, 0.047, 0.05, 1 },
+  card = { 0.11, 0.085, 0.09, 1 }, input = { 0.22, 0.155, 0.165, 1 }, well = { 0.07, 0.055, 0.058, 1 },
+  accent = { 0.84, 0.20, 0.25 }, text = { 0.94, 0.92, 0.92 }, sub = { 0.68, 0.64, 0.65 },
+  danger = { 0.72, 0.23, 0.23 }, warn = { 1, 0.72, 0.30 }, good = { 0.56, 0.86, 0.62 },
 }
 BL.COLORS = C
-local ROWS, ROW_H = 6, 46
+local ROWS, ROW_H = 6, 50
+local HEAD_H, LIST_TOP = 54, 148
 
-local function backdrop(f, color, edgeAlpha)
-  f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-  f:SetBackdropColor(unpack(color))
-  f:SetBackdropBorderColor(1, 1, 1, edgeAlpha or 0.10)
+-- Rounded rectangle made of 4 quarter circles and 3 strips that never overlap,
+-- so a translucent color stays even. corners = { tl, tr, bl, br } (default: all round).
+local QUARTER = { { 0, 0.5, 0, 0.5 }, { 0.5, 1, 0, 0.5 }, { 0, 0.5, 0.5, 1 }, { 0.5, 1, 0.5, 1 } }
+local function round(owner, r, layer, sub, inset, corners, anchor)
+  anchor, inset = anchor or owner, inset or 0
+  local o = { parts = {} }
+  local function piece(isRound)
+    local t = owner:CreateTexture(nil, layer or 'BACKGROUND', nil, sub or 0)
+    t:SetTexture(isRound and circleFor(r) or WHITE)
+    o.parts[#o.parts + 1] = t
+    return t
+  end
+  local i = inset
+  local at = { { 'TOPLEFT', i, -i }, { 'TOPRIGHT', -i, -i }, { 'BOTTOMLEFT', i, i }, { 'BOTTOMRIGHT', -i, i } }
+  for k = 1, 4 do
+    local isRound = not corners or corners[k]
+    local t = piece(isRound)
+    t:SetSize(r, r); t:SetPoint(at[k][1], anchor, at[k][1], at[k][2], at[k][3])
+    if isRound then t:SetTexCoord(unpack(QUARTER[k])) end
+  end
+  local top = piece(); top:SetPoint('TOPLEFT', anchor, 'TOPLEFT', i + r, -i); top:SetPoint('BOTTOMRIGHT', anchor, 'TOPRIGHT', -i - r, -i - r)
+  local bot = piece(); bot:SetPoint('TOPLEFT', anchor, 'BOTTOMLEFT', i + r, i + r); bot:SetPoint('BOTTOMRIGHT', anchor, 'BOTTOMRIGHT', -i - r, i)
+  local mid = piece(); mid:SetPoint('TOPLEFT', anchor, 'TOPLEFT', i, -i - r); mid:SetPoint('BOTTOMRIGHT', anchor, 'BOTTOMRIGHT', -i, i + r)
+  function o:SetColor(cr, cg, cb, ca) for _, t in ipairs(self.parts) do t:SetVertexColor(cr, cg, cb, ca or 1) end end
+  function o:SetShown(v) for _, t in ipairs(self.parts) do t:SetShown(v) end end
+  return o
 end
+BL.Round = round
+
+-- Window body: 1px light edge and a filled rounded rect inside it.
+local function panel(f, r, color, edge)
+  f.edge = round(f, r, 'BACKGROUND', -8); f.edge:SetColor(unpack(edge or { 1, 1, 1, 0.10 }))
+  f.fill = round(f, r - 1, 'BACKGROUND', -7, 1); f.fill:SetColor(unpack(color or C.bg))
+end
+BL.Panel = panel
+
+-- Header or footer bar of a panel: only its outer corners are round, with a hairline on the inner side.
+local function bar(f, h, r, where)
+  local b = CreateFrame('Frame', nil, f)
+  local top = where ~= 'bottom'
+  b:SetPoint(top and 'TOPLEFT' or 'BOTTOMLEFT'); b:SetPoint(top and 'TOPRIGHT' or 'BOTTOMRIGHT'); b:SetHeight(h)
+  b.fill = round(b, r - 1, 'BACKGROUND', 0, 1, top and { true, true, false, false } or { false, false, true, true })
+  b.fill:SetColor(unpack(C.chrome))
+  b.line = b:CreateTexture(nil, 'BORDER'); b.line:SetHeight(1); b.line:SetColorTexture(1, 1, 1, 0.08)
+  b.line:SetPoint(top and 'BOTTOMLEFT' or 'TOPLEFT', 1, 0); b.line:SetPoint(top and 'BOTTOMRIGHT' or 'TOPRIGHT', -1, 0)
+  return b
+end
+BL.Bar = bar
 
 local function text(parent, size, color, justify)
   local fs = parent:CreateFontString(nil, 'OVERLAY')
@@ -34,42 +87,65 @@ local function classColor(token)
 end
 BL.ClassColor = classColor
 
-local function button(parent, w, h, label, style)
+-- Fill color and label color per style; the second fill is the hover tint.
+local STYLES = {
+  accent = { { C.accent[1], C.accent[2], C.accent[3], 1 }, { 0.02, 0.07, 0.10 }, { 0.30, 0.78, 0.98, 1 } },
+  danger = { { C.danger[1], C.danger[2], C.danger[3], 1 }, { 1, 1, 1 }, { 0.80, 0.30, 0.30, 1 } },
+  good = { { 0.25, 0.68, 0.33, 0.18 }, C.good, { 0.25, 0.68, 0.33, 0.28 } },
+  input = { C.input, C.text, { 0.21, 0.23, 0.31, 1 } },
+  seg = { { 0, 0, 0, 0 }, C.sub, { 1, 1, 1, 0.05 } },
+  ghost = { { 1, 1, 1, 0.06 }, C.text, { 1, 1, 1, 0.11 } },
+  current = { { C.accent[1], C.accent[2], C.accent[3], 0.16 }, { 0.50, 0.85, 0.98 }, { C.accent[1], C.accent[2], C.accent[3], 0.22 } },
+}
+
+local function button(parent, w, h, label, style, radius)
   local b = CreateFrame('Button', nil, parent)
   b:SetSize(w, h)
-  b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-  b.label = text(b, 12, C.text, 'CENTER')
+  b.fill = round(b, radius or 10, 'BACKGROUND', 0)
+  b.label = text(b, 13, C.text, 'CENTER')
   b.label:SetPoint('CENTER')
   b.label:SetText(label or '')
   function b:SetStyle(s)
-    self.style = s
-    if s == 'accent' then self:SetBackdropColor(C.accent[1], C.accent[2], C.accent[3], 1); self.label:SetTextColor(0.02, 0.07, 0.10)
-    elseif s == 'danger' then self:SetBackdropColor(C.danger[1], C.danger[2], C.danger[3], 1); self.label:SetTextColor(1, 1, 1)
-    elseif s == 'seg' then self:SetBackdropColor(0, 0, 0, 0); self.label:SetTextColor(unpack(C.sub))
-    else self:SetBackdropColor(1, 1, 1, 0.06); self.label:SetTextColor(unpack(C.text)) end
-    self:SetBackdropBorderColor(0, 0, 0, 0)
+    self.style = STYLES[s] and s or 'ghost'
+    local st = STYLES[self.style]
+    self.fill:SetColor(unpack(st[1])); self.label:SetTextColor(unpack(st[2]))
   end
   b:SetStyle(style)
-  b:SetScript('OnEnter', function(self) if self:IsEnabled() and self.style ~= 'accent' and self.style ~= 'danger' then self:SetBackdropBorderColor(1, 1, 1, 0.18) end end)
-  b:SetScript('OnLeave', function(self) self:SetBackdropBorderColor(0, 0, 0, 0) end)
+  b:SetScript('OnEnter', function(self) if self:IsEnabled() then self.fill:SetColor(unpack(STYLES[self.style][3])) end end)
+  b:SetScript('OnLeave', function(self) self.fill:SetColor(unpack(STYLES[self.style][1])) end)
   function b:SetLabel(t) self.label:SetText(t) end
   return b
 end
 BL.Button = button
 
-local CIRCLE = 'Interface\\CharacterFrame\\TempPortraitAlphaMask'
+-- Pill-shaped segmented control: a deep track with one pill per option.
+local function segmented(parent, labels, w, h, pad)
+  pad = pad or 3
+  local seg = CreateFrame('Frame', nil, parent)
+  seg:SetSize(#labels * w + (#labels - 1) * 2 + pad * 2, h + pad * 2)
+  seg.fill = round(seg, (h + pad * 2) / 2, 'BACKGROUND', 0); seg.fill:SetColor(unpack(C.deep))
+  seg.buttons = {}
+  for i, l in ipairs(labels) do
+    local b = button(seg, w, h, l, 'seg', h / 2)
+    b:SetPoint('LEFT', pad + (i - 1) * (w + 2), 0)
+    seg.buttons[i] = b
+  end
+  return seg
+end
+BL.Segmented = segmented
+
 local function avatar(parent, size)
   local a = CreateFrame('Frame', nil, parent)
   a:SetSize(size, size)
   a.disc = a:CreateTexture(nil, 'ARTWORK')
   a.disc:SetAllPoints()
 
-  a.disc:SetTexture(CIRCLE)
-  a.letter = text(a, math.floor(size * 0.42), C.text, 'CENTER')
+  a.disc:SetTexture(circleFor(size / 2))
+  a.letter = text(a, math.floor(size * 0.41), C.text, 'CENTER')
   a.letter:SetPoint('CENTER', 0, 0)
   function a:SetPlayer(name, class)
     local r, g, b = classColor(class)
-    self.disc:SetVertexColor(r, g, b, 0.24)
+    self.disc:SetVertexColor(r, g, b, 0.22)
     self.letter:SetTextColor(r, g, b)
     self.letter:SetText(name and name:sub(1, 1):upper() or '?')
   end
@@ -77,10 +153,23 @@ local function avatar(parent, size)
 end
 BL.Avatar = avatar
 
+-- Round 30px header buttons, like the storyboard's gear and close.
 local function closeButton(parent, onClick)
-  local b = button(parent, 26, 26, 'x', 'ghost')
-  b.label:SetFont(FONT, 13, '')
+  local b = button(parent, 30, 30, '', 'ghost', 15)
+  b.icon = b:CreateTexture(nil, 'ARTWORK'); b.icon:SetSize(16, 16); b.icon:SetPoint('CENTER')
+  b.icon:SetTexture(MEDIA .. 'close'); b.icon:SetVertexColor(unpack(C.sub))
   b:SetScript('OnClick', onClick)
+  return b
+end
+BL.CloseButton = closeButton
+
+local function gearButton(parent, onClick)
+  local b = button(parent, 30, 30, '', 'ghost', 15)
+  b.icon = b:CreateTexture(nil, 'ARTWORK'); b.icon:SetSize(18, 18); b.icon:SetPoint('CENTER')
+  b.icon:SetTexture(GEAR); b.icon:SetDesaturated(true); b.icon:SetVertexColor(0.80, 0.80, 0.85)
+  b:SetScript('OnClick', onClick)
+  b:HookScript('OnEnter', function(self) GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM'); GameTooltip:SetText('Settings'); GameTooltip:Show() end)
+  b:HookScript('OnLeave', function() GameTooltip:Hide() end)
   return b
 end
 
@@ -98,7 +187,7 @@ end
 local function detailGrid(parent, width)
   local box = CreateFrame('Frame', nil, parent)
   box:SetSize(width, 4 * 22 + 16)
-  backdrop(box, C.card, 0)
+  box.fill = round(box, 10, 'BACKGROUND', 0); box.fill:SetColor(unpack(C.card))
   box.cells = {}
   local colW = math.floor((width - 20) / 2)
 
@@ -108,7 +197,7 @@ local function detailGrid(parent, width)
       if not fs then
         local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
         fs = text(self, 12); fs:SetWidth(colW - 8)
-        fs:SetPoint('TOPLEFT', 10 + col * colW, -10 - row * 22)
+        fs:SetPoint('TOPLEFT', 12 + col * colW, -10 - row * 22)
         self.cells[i] = fs
       end
       fs:SetText('|cffa3a3ad' .. r[1] .. '|r  ' .. (r[2] or '-')); fs:Show()
@@ -119,91 +208,123 @@ local function detailGrid(parent, width)
   return box
 end
 
-BL.view, BL.filter = 'active', ''
+BL.view, BL.filter, BL.section = 'active', '', 'mythic'
 
 local function buildMain()
-  local f = CreateFrame('Frame', 'BlackListFrame', UIParent)
-  f:SetSize(440, 92 + ROWS * ROW_H + 12)
+  local W = 440
+  local f = CreateFrame('Frame', 'VettedFrame', UIParent)
+  f:SetSize(W, LIST_TOP + ROWS * ROW_H + 8)
   f:SetPoint('CENTER', -120, 40)
   f:SetFrameStrata('DIALOG')
-  backdrop(f, C.bg)
+  panel(f, 14)
   f:Hide()
-  tinsert(UISpecialFrames, 'BlackListFrame')
+  tinsert(UISpecialFrames, 'VettedFrame')
 
-  local head = CreateFrame('Frame', nil, f)
-  head:SetPoint('TOPLEFT', 1, -1); head:SetPoint('TOPRIGHT', -1, -1); head:SetHeight(44)
-  head.bg = head:CreateTexture(nil, 'BACKGROUND'); head.bg:SetAllPoints(); head.bg:SetColorTexture(unpack(C.chrome))
+  local head = bar(f, HEAD_H, 14)
   makeMovable(f, head)
-  local title = text(head, 15, C.text); title:SetPoint('LEFT', 14, 0); title:SetText('BlackList')
+  local title = text(head, 16, C.text); title:SetPoint('LEFT', 16, 0); title:SetText('Vetted')
 
-  local seg = CreateFrame('Frame', nil, head)
-  seg:SetSize(186, 28); seg:SetPoint('LEFT', title, 'RIGHT', 12, 0); backdrop(seg, C.deep, 0)
-  f.tabActive = button(seg, 90, 22, 'Active', 'accent'); f.tabActive:SetPoint('LEFT', 3, 0)
-  f.tabExpired = button(seg, 90, 22, 'Expired', 'seg'); f.tabExpired:SetPoint('LEFT', f.tabActive, 'RIGHT', 0, 0)
+  -- Sections: the BlackList, your own Mythic+ record, and the guide.
+  local sections = segmented(head, { 'Mythic+', 'BlackList', 'Guide' }, 80, 26)
+  sections:SetPoint('LEFT', title, 'RIGHT', 12, 0)
+  f.sections = sections.buttons
+  for i, key in ipairs({ 'mythic', 'blacklist', 'guide' }) do
+    f.sections[i].section = key
+    f.sections[i]:SetScript('OnClick', function() BL.section = key; BL:Refresh() end)
+  end
+
+  -- The BlackList section.
+  local blp = CreateFrame('Frame', nil, f); blp:SetAllPoints()
+  f.pages = { blacklist = blp }
+  local seg = segmented(blp, { 'Active', 'Expired' }, 92, 26)
+  seg:SetPoint('TOPLEFT', 14, -(HEAD_H + 10))
+  f.tabActive, f.tabExpired = seg.buttons[1], seg.buttons[2]
   f.tabActive:SetScript('OnClick', function() BL.view = 'active'; BL.offset = 0; BL:Refresh() end)
   f.tabExpired:SetScript('OnClick', function() BL.view = 'expired'; BL.offset = 0; BL:Refresh() end)
 
-  local close = closeButton(head, function() f:Hide() end); close:SetPoint('RIGHT', -10, 0)
-  local gear = button(head, 64, 26, 'Settings', 'ghost'); gear:SetPoint('RIGHT', close, 'LEFT', -6, 0)
-  gear:SetScript('OnClick', function() BL:ToggleSettings() end)
+  local close = closeButton(head, function() f:Hide() end); close:SetPoint('RIGHT', -12, 0)
+  local gear = gearButton(head, function() BL:ToggleSettings(BL.section == 'blacklist' and 'blacklist' or 'mythic') end); gear:SetPoint('RIGHT', close, 'LEFT', -6, 0)
 
-  local search = CreateFrame('EditBox', nil, f)
-  search:SetSize(220, 28); search:SetPoint('TOPLEFT', 14, -54)
-  backdrop(search, C.input, 0)
-  search:SetFont(FONT, 12, ''); search:SetTextColor(unpack(C.text)); search:SetTextInsets(10, 10, 0, 0)
+  local search = CreateFrame('EditBox', nil, blp)
+  search:SetHeight(32); search:SetPoint('TOPLEFT', 16, -(HEAD_H + 52)); search:SetPoint('RIGHT', -16, 0)
+  search.fill = round(search, 10, 'BACKGROUND', 0); search.fill:SetColor(unpack(C.input))
+  search:SetFont(FONT, 13, ''); search:SetTextColor(unpack(C.text)); search:SetTextInsets(12, 12, 0, 0)
   search:SetAutoFocus(false)
-  search.hint = text(search, 12, C.sub); search.hint:SetPoint('LEFT', 10, 0); search.hint:SetText('Search name or realm')
+  search.hint = text(search, 13, C.sub); search.hint:SetPoint('LEFT', 12, 0); search.hint:SetText('Search name or realm')
   search:SetScript('OnTextChanged', function(self)
     self.hint:SetShown(self:GetText() == '')
     BL.filter = self:GetText(); BL.offset = 0; BL:Refresh()
   end)
   search:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
   search:SetScript('OnEnterPressed', function(self) self:ClearFocus() end)
-  local byName = button(f, 84, 28, '+ By name', 'ghost'); byName:SetPoint('TOPRIGHT', -14, -54)
+  local byName = button(blp, 92, 32, '+ By name', 'ghost'); byName:SetPoint('TOPRIGHT', -16, -(HEAD_H + 8))
   byName:SetScript('OnClick', function() StaticPopup_Show('BLACKLIST_ADD_NAME') end)
-  local byTarget = button(f, 76, 28, '+ Target', 'accent'); byTarget:SetPoint('RIGHT', byName, 'LEFT', -6, 0)
+  local byTarget = button(blp, 84, 32, '+ Target', 'accent'); byTarget:SetPoint('RIGHT', byName, 'LEFT', -8, 0)
   byTarget:SetScript('OnClick', function()
     local full = BL:UnitFullName('target')
     if not full then BL:Print('Target a player first.'); return end
     BL:RequestAdd(full, 'target', 'target')
   end)
 
-  local scroll = CreateFrame('ScrollFrame', 'BlackListScroll', f, 'FauxScrollFrameTemplate')
-  scroll:SetPoint('TOPLEFT', 6, -92); scroll:SetPoint('BOTTOMRIGHT', -28, 10)
+  local scroll = CreateFrame('ScrollFrame', 'VettedScroll', blp, 'FauxScrollFrameTemplate')
+  scroll:SetPoint('TOPLEFT', 8, -LIST_TOP); scroll:SetPoint('BOTTOMRIGHT', -20, 8)
   scroll:SetScript('OnVerticalScroll', function(self, offset)
     FauxScrollFrame_OnVerticalScroll(self, offset, ROW_H, function() BL:Refresh() end)
   end)
+  -- Thin rounded scrollbar instead of Blizzard's arrows and gold thumb.
+  local sb = _G.VettedScrollScrollBar
+  for _, n in ipairs({ 'ScrollUpButton', 'ScrollDownButton' }) do
+    local arrow = _G['VettedScrollScrollBar' .. n]
+    if arrow then arrow:Hide(); arrow:SetScript('OnShow', arrow.Hide) end
+  end
+  sb:ClearAllPoints(); sb:SetPoint('TOPRIGHT', f, 'TOPRIGHT', -8, -LIST_TOP); sb:SetPoint('BOTTOMRIGHT', f, 'BOTTOMRIGHT', -8, 8)
+  sb:SetWidth(6)
+  sb.track = round(sb, 3, 'BACKGROUND', 0); sb.track:SetColor(1, 1, 1, 0.05)
+  local thumb = sb:GetThumbTexture()
+  thumb:SetTexture(WHITE); thumb:SetVertexColor(1, 1, 1, 0); thumb:SetWidth(6)
+  sb.knob = round(sb, 3, 'ARTWORK', 0, 0, nil, thumb); sb.knob:SetColor(1, 1, 1, 0.28)
+  f.thumb = thumb
   f.scroll = scroll
   f.rows = {}
+  local rowW = W - 8 - 6 - 6 - 8
   for i = 1, ROWS do
-    local r = CreateFrame('Button', nil, f)
-    r:SetSize(402, ROW_H - 4)
-    r:SetPoint('TOPLEFT', 8, -92 - (i - 1) * ROW_H)
-    r.bg = r:CreateTexture(nil, 'BACKGROUND'); r.bg:SetAllPoints(); r.bg:SetColorTexture(1, 1, 1, 0)
-    r:SetHighlightTexture(WHITE); r:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.05)
-    r.avatar = avatar(r, 32); r.avatar:SetPoint('LEFT', 8, 0)
-    r.name = text(r, 13); r.name:SetPoint('TOPLEFT', r.avatar, 'TOPRIGHT', 10, -1)
-    r.sub = text(r, 11, C.sub); r.sub:SetPoint('BOTTOMLEFT', r.avatar, 'BOTTOMRIGHT', 10, 1); r.sub:SetWidth(250)
-    r.pill = CreateFrame('Frame', nil, r); r.pill:SetSize(80, 22); r.pill:SetPoint('RIGHT', -8, 0)
-    backdrop(r.pill, { 1, 1, 1, 0.07 }, 0)
-    r.left = text(r.pill, 11, C.text, 'CENTER'); r.left:SetPoint('CENTER')
+    local r = CreateFrame('Button', nil, blp)
+    r:SetSize(rowW, ROW_H)
+    r:SetPoint('TOPLEFT', 8, -LIST_TOP - (i - 1) * ROW_H)
+    r.bg = round(r, 10, 'BACKGROUND', 0); r.bg:SetColor(1, 1, 1, 0)
+    r.hover = round(r, 10, 'BACKGROUND', 1); r.hover:SetColor(1, 1, 1, 0.05); r.hover:SetShown(false)
+    r:SetScript('OnEnter', function(self) self.hover:SetShown(true) end)
+    r:SetScript('OnLeave', function(self) self.hover:SetShown(false) end)
+    r.avatar = avatar(r, 34); r.avatar:SetPoint('LEFT', 10, 0)
+    r.name = text(r, 14); r.name:SetPoint('TOPLEFT', r.avatar, 'TOPRIGHT', 12, -1)
+    r.sub = text(r, 12, C.sub); r.sub:SetPoint('BOTTOMLEFT', r.avatar, 'BOTTOMRIGHT', 12, 1); r.sub:SetWidth(rowW - 160)
+    r.pill = CreateFrame('Frame', nil, r); r.pill:SetSize(80, 22); r.pill:SetPoint('RIGHT', -10, 0)
+    r.pill.fill = round(r.pill, 11, 'BACKGROUND', 0); r.pill.fill:SetColor(1, 1, 1, 0.07)
+    r.left = text(r.pill, 12, C.text, 'CENTER'); r.left:SetPoint('CENTER')
     r:SetFrameLevel(scroll:GetFrameLevel() + 2)
     r:SetScript('OnClick', function(self) if self.entry then BL:ShowDetails(self.entry) end end)
     f.rows[i] = r
   end
-  f.empty = text(f, 12, C.sub, 'CENTER'); f.empty:SetPoint('TOP', 0, -140)
+  f.empty = text(blp, 13, C.sub, 'CENTER'); f.empty:SetPoint('TOP', 0, -(LIST_TOP + 40))
   BL.frame = f
 end
 
 function BL:Refresh()
   local f = self.frame
   if f and f:IsShown() then
+    local section = self.section or 'mythic'
+    for _, b in ipairs(f.sections) do b:SetStyle(b.section == section and 'accent' or 'seg') end
+    for key, page in pairs(f.pages) do page:SetShown(key == section) end
+    if section ~= 'blacklist' and self.RefreshMenuPage then self:RefreshMenuPage(section) end
+  end
+  if f and f:IsShown() and self.section == 'blacklist' then
     f.tabActive:SetLabel('Active ' .. self:Count('active'))
     f.tabExpired:SetLabel('Expired ' .. self:Count('expired'))
     f.tabActive:SetStyle(self.view == 'active' and 'accent' or 'seg')
     f.tabExpired:SetStyle(self.view == 'expired' and 'accent' or 'seg')
     local list = self:Entries(self.view, self.filter)
     FauxScrollFrame_Update(f.scroll, #list, ROWS, ROW_H)
+    f.thumb:SetHeight(math.max(24, ROWS * ROW_H * ROWS / math.max(#list, ROWS)))
     local offset = FauxScrollFrame_GetOffset(f.scroll)
     for i, r in ipairs(f.rows) do
       local e = list[offset + i]
@@ -214,16 +335,17 @@ function BL:Refresh()
         if e.status == 'active' then
           r.sub:SetText(self:DateText(e.addedAt, true) .. ' · ' .. where(e))
           r.left:SetText(self:LeftText(e))
-          if e.days == 0 then r.pill:SetBackdropColor(C.danger[1], C.danger[2], C.danger[3], 0.30); r.left:SetTextColor(1, 0.62, 0.62)
-          else r.pill:SetBackdropColor(1, 1, 1, 0.07); r.left:SetTextColor(unpack(C.text)) end
+          if e.days == 0 then r.pill.fill:SetColor(0.86, 0.24, 0.24, 0.22); r.left:SetTextColor(1, 0.60, 0.60)
+          else r.pill.fill:SetColor(1, 1, 1, 0.07); r.left:SetTextColor(unpack(C.text)) end
         else
           local how = e.endReason == 'released' and 'Released ' or 'Ended '
           r.sub:SetText(how .. self:DateText(e.endedAt) .. ' · had ' .. self:DurationText(e.days))
           local left = math.max(0, math.ceil(((e.endedAt or 0) + (self.settings.expiredKeepDays or 90) * self.DAY - time()) / self.DAY))
           r.left:SetText('deleted in ' .. left .. 'd'); r.left:SetTextColor(unpack(C.sub))
-          r.pill:SetBackdropColor(1, 1, 1, 0.04)
+          r.pill.fill:SetColor(1, 1, 1, 0.04)
         end
-        r.bg:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], (self.selected == e) and 0.10 or 0)
+        r.pill:SetWidth(math.ceil(r.left:GetStringWidth()) + 22)
+        r.bg:SetColor(C.accent[1], C.accent[2], C.accent[3], (self.selected == e) and 0.10 or 0)
         r:Show()
       else
         r:Hide()
@@ -240,21 +362,22 @@ function BL:Toggle()
   if self.frame:IsShown() then self.frame:Hide() else self.frame:Show(); self:Refresh() end
 end
 
+local buildDurationMenu -- defined below, used by buildDetails
+
 local function buildDetails()
-  local d = CreateFrame('Frame', 'BlackListDetails', BL.frame)
+  local d = CreateFrame('Frame', 'VettedDetails', BL.frame)
   d:SetSize(420, 500)
   d:SetPoint('TOPLEFT', BL.frame, 'TOPRIGHT', 6, 0)
-  backdrop(d, C.bg)
+  panel(d, 14)
   d:Hide()
-  local head = CreateFrame('Frame', nil, d)
-  head:SetPoint('TOPLEFT', 1, -1); head:SetPoint('TOPRIGHT', -1, -1); head:SetHeight(58)
-  head.bg = head:CreateTexture(nil, 'BACKGROUND'); head.bg:SetAllPoints(); head.bg:SetColorTexture(unpack(C.chrome))
-  d.avatar = avatar(head, 38); d.avatar:SetPoint('LEFT', 12, 0)
-  d.name = text(head, 15); d.name:SetPoint('TOPLEFT', d.avatar, 'TOPRIGHT', 10, -2)
-  d.name:SetWidth(320)
+  local head = bar(d, 64, 14)
+  d.avatar = avatar(head, 40); d.avatar:SetPoint('LEFT', 16, 0)
+  d.name = text(head, 16); d.name:SetPoint('TOPLEFT', d.avatar, 'TOPRIGHT', 12, -2)
+  d.name:SetWidth(300)
 
-  d.info = text(head, 11, C.sub); d.info:SetPoint('BOTTOMLEFT', d.avatar, 'BOTTOMRIGHT', 10, 2); d.info:SetWidth(320)
-  local close = closeButton(head, function() d:Hide(); BL.selected = nil; BL:Refresh() end); close:SetPoint('TOPRIGHT', -8, -8)
+  d.info = text(head, 12, C.sub); d.info:SetPoint('BOTTOMLEFT', d.avatar, 'BOTTOMRIGHT', 12, 2); d.info:SetWidth(300)
+  local close = closeButton(head, function() d:Hide(); BL.selected = nil; BL:Refresh() end); close:SetPoint('RIGHT', -12, 0)
+  d.foot = bar(d, 56, 14, 'bottom')
 
   d.blockedBy = text(d, 11, C.sub, 'RIGHT'); d.blockedBy:SetWidth(320)
   d.detHead = text(d, 11, C.sub); d.detHead:SetText('Details')
@@ -270,12 +393,14 @@ local function buildDetails()
   if d.msgs.SetSpacing then d.msgs:SetSpacing(4) end
   d.msgs:EnableMouseWheel(true)
   d.msgs:SetScript('OnMouseWheel', function(self, delta) if delta > 0 then self:ScrollUp() else self:ScrollDown() end end)
-  d.msgBox = CreateFrame('Frame', nil, d); backdrop(d.msgBox, C.deep, 0.06)
-  d.msgBox:SetPoint('TOPLEFT', d.msgs, 'TOPLEFT', -8, 6); d.msgBox:SetPoint('BOTTOMRIGHT', d.msgs, 'BOTTOMRIGHT', 8, -6)
+  d.msgBox = CreateFrame('Frame', nil, d)
+  d.msgBox.fill = round(d.msgBox, 10, 'BACKGROUND', 0); d.msgBox.fill:SetColor(unpack(C.well))
+  d.msgBox:SetPoint('TOPLEFT', d.msgs, 'TOPLEFT', -8, 8); d.msgBox:SetPoint('BOTTOMRIGHT', d.msgs, 'BOTTOMRIGHT', 8, -8)
   d.msgBox:SetFrameLevel(d:GetFrameLevel() + 1); d.msgs:SetFrameLevel(d:GetFrameLevel() + 2)
 
-  d.btnA = button(d, 130, 28, '', 'ghost'); d.btnA:SetPoint('BOTTOMRIGHT', -150, 12)
-  d.btnB = button(d, 130, 28, '', 'ghost'); d.btnB:SetPoint('BOTTOMRIGHT', -12, 12)
+  d.btnA = button(d.foot, 136, 32, '', 'ghost'); d.btnA:SetPoint('RIGHT', -160, 0)
+  d.btnB = button(d.foot, 136, 32, '', 'ghost'); d.btnB:SetPoint('RIGHT', -16, 0)
+  buildDurationMenu(d)
   BL.details = d
 end
 
@@ -286,18 +411,42 @@ local function line(d, i)
   return fs
 end
 
-local durationMenu
-local function showDurationMenu(anchor, e)
-  durationMenu = durationMenu or CreateFrame('Frame', 'BlackListDurationMenu', UIParent, 'UIDropDownMenuTemplate')
-  local items = {}
-  for _, days in ipairs(BL.LADDER) do
-    items[#items + 1] = { text = BL:DurationText(days), checked = (e.days == days), func = function() BL:SetDuration(e, days) end }
+-- Our own small menu for "Change duration", in the addon's style. It is a child of the
+-- details panel, so it closes with it, and it closes whenever the details are redrawn.
+function buildDurationMenu(d)
+  local m = CreateFrame('Frame', nil, d)
+  local ITEM_H, PAD = 30, 6
+  m:SetSize(156, #BL.LADDER * ITEM_H + PAD * 2)
+  m:SetFrameLevel(d:GetFrameLevel() + 20); m:EnableMouse(true)
+  panel(m, 12, C.chrome)
+  m.items = {}
+  for i, days in ipairs(BL.LADDER) do
+    local it = button(m, 156 - PAD * 2, ITEM_H, BL:DurationText(days), 'seg', 8)
+    it:SetPoint('TOPLEFT', PAD, -PAD - (i - 1) * ITEM_H)
+    it.label:ClearAllPoints(); it.label:SetPoint('LEFT', 10, 0)
+    it.days = days
+    m.items[i] = it
   end
-  EasyMenu(items, durationMenu, anchor, 0, 0, 'MENU')
+  m:Hide()
+  d.durationMenu = m
+end
+
+local function showDurationMenu(anchor, e)
+  local m = BL.details.durationMenu
+  if m:IsShown() then m:Hide(); return end
+  for _, it in ipairs(m.items) do
+    local current = (e.days == it.days)
+    it:SetStyle(current and 'current' or 'seg')
+    if not current then it.label:SetTextColor(unpack(it.days == 0 and { 1, 0.60, 0.60 } or C.text)) end
+    it:SetScript('OnClick', function() m:Hide(); if not current then BL:SetDuration(e, it.days) end end)
+  end
+  m:ClearAllPoints(); m:SetPoint('BOTTOMLEFT', anchor, 'TOPLEFT', 0, 6)
+  m:Show()
 end
 
 function BL:ShowDetails(e)
   local d = self.details
+  if d then d.durationMenu:Hide() end
   if not d or not e or not self.db.entries[e.name:lower()] then if d then d:Hide() end; return end
   self.selected = e
   local ctx = e.ctx or {}
@@ -309,7 +458,7 @@ function BL:ShowDetails(e)
     d.info:SetText((e.endReason == 'released' and 'Released ' or 'Expired ') .. self:DateText(e.endedAt) .. ' · had ' .. self:DurationText(e.days))
   end
 
-  local y = -72
+  local y = -80
   d.detHead:ClearAllPoints(); d.detHead:SetPoint('TOPLEFT', 14, y)
   d.blockedBy:ClearAllPoints(); d.blockedBy:SetPoint('TOPRIGHT', -14, y)
   d.blockedBy:SetText(self:BlockedByText(ctx))
@@ -328,10 +477,11 @@ function BL:ShowDetails(e)
     fs:ClearAllPoints(); fs:SetPoint('TOPLEFT', 14, y)
     y = y - (size or 12) - 6
   end
-  if ctx.group and #ctx.group > 1 then
+  local group = self:SharedGroup(ctx, e.name)
+  if group and #group > 1 then
     add('Group at the time', C.sub, 11)
-    for i, m in ipairs(ctx.group) do
-      if i > 5 then add('and ' .. (#ctx.group - 5) .. ' more', C.sub); break end
+    for i, m in ipairs(group) do
+      if i > 5 then add('and ' .. (#group - 5) .. ' more', C.sub); break end
       local r, g, b = classColor(m.class)
       local hex = ('|cff%02x%02x%02x'):format(r * 255, g * 255, b * 255)
       add(hex .. m.name .. '|r' .. (m.you and ' (you)' or '') .. (m.role and ('  |cffa3a3ad' .. m.role .. '|r') or ''))
@@ -366,53 +516,50 @@ function BL:ShowDetails(e)
   if e.status == 'active' then
     d.btnA:SetLabel('Change duration'); d.btnA:SetStyle('ghost')
     d.btnA:SetScript('OnClick', function(b) showDurationMenu(b, e) end)
-    d.btnB:SetLabel('Release now'); d.btnB:SetStyle('ghost'); d.btnB.label:SetTextColor(0.56, 0.86, 0.62)
+    d.btnB:SetLabel('Release now'); d.btnB:SetStyle('good')
     d.btnB:SetScript('OnClick', function() BL:Release(e) end)
   else
-    d.btnA:SetLabel('Block again'); d.btnA:SetStyle('danger')
+    d.btnA:SetLabel('Block again'); d.btnA:SetStyle('ghost')
     d.btnA:SetScript('OnClick', function() BL:RequestAdd(e.name) end)
-    d.btnB:SetLabel('Delete now'); d.btnB:SetStyle('ghost')
+    d.btnB:SetLabel('Delete now'); d.btnB:SetStyle('danger')
     d.btnB:SetScript('OnClick', function() BL:Delete(e); d:Hide() end)
   end
-  d:SetHeight(-y + 52)
+  d:SetHeight(-y + 12 + 56)
   d:Show()
   if self.frame:IsShown() then
 
-    for _, r in ipairs(self.frame.rows) do r.bg:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], (r.entry == e) and 0.10 or 0) end
+    for _, r in ipairs(self.frame.rows) do r.bg:SetColor(C.accent[1], C.accent[2], C.accent[3], (r.entry == e) and 0.10 or 0) end
   end
 end
 
 local function buildAdd()
-  local a = CreateFrame('Frame', 'BlackListAddDialog', UIParent)
+  local a = CreateFrame('Frame', 'VettedAddDialog', UIParent)
 
   a:SetSize(440, 300); a:SetPoint('CENTER', 0, 80); a:SetFrameStrata('FULLSCREEN_DIALOG'); a:SetToplevel(true)
-  backdrop(a, C.bg); a:Hide()
-  tinsert(UISpecialFrames, 'BlackListAddDialog')
-  local head = CreateFrame('Frame', nil, a)
-  head:SetPoint('TOPLEFT', 1, -1); head:SetPoint('TOPRIGHT', -1, -1); head:SetHeight(58)
-  head.bg = head:CreateTexture(nil, 'BACKGROUND'); head.bg:SetAllPoints(); head.bg:SetColorTexture(unpack(C.chrome))
+  panel(a, 14); a:Hide()
+  tinsert(UISpecialFrames, 'VettedAddDialog')
+  local head = bar(a, 64, 14)
   makeMovable(a, head)
-  a.avatar = avatar(head, 38); a.avatar:SetPoint('LEFT', 12, 0)
-  a.name = text(head, 15); a.name:SetPoint('TOPLEFT', a.avatar, 'TOPRIGHT', 10, -2)
-  a.sub = text(head, 11, C.sub); a.sub:SetPoint('BOTTOMLEFT', a.avatar, 'BOTTOMRIGHT', 10, 2)
+  a.avatar = avatar(head, 40); a.avatar:SetPoint('LEFT', 16, 0)
+  a.name = text(head, 16); a.name:SetPoint('TOPLEFT', a.avatar, 'TOPRIGHT', 12, -2)
+  a.sub = text(head, 12, C.sub); a.sub:SetPoint('BOTTOMLEFT', a.avatar, 'BOTTOMRIGHT', 12, 2)
 
-  local how = text(a, 11, C.sub); how:SetPoint('TOPLEFT', 16, -72); how:SetText('How long?')
-  local seg = CreateFrame('Frame', nil, a); seg:SetSize(4 * 88 + 6, 30); seg:SetPoint('TOPLEFT', 14, -90); backdrop(seg, C.deep, 0)
-  a.segs = {}
-  for i, days in ipairs(BL.LADDER) do
-    local b = button(seg, 88, 24, BL:DurationText(days), 'seg')
-    b:SetPoint('LEFT', 3 + (i - 1) * 88, 0)
-    b.days = days
+  local how = text(a, 12, C.sub); how:SetPoint('TOPLEFT', 16, -80); how:SetText('How long?')
+  local labels = {}
+  for i, days in ipairs(BL.LADDER) do labels[i] = BL:DurationText(days) end
+  local seg = segmented(a, labels, 88, 30, 4); seg:SetPoint('TOPLEFT', 14, -98)
+  a.segs = seg.buttons
+  for i, b in ipairs(a.segs) do
+    b.days = BL.LADDER[i]
     b:SetScript('OnClick', function(self) a.days = self.days; BL:RefreshAddSegs() end)
-    a.segs[i] = b
   end
 
-  a.det = text(a, 11, C.sub); a.det:SetPoint('TOPLEFT', 16, -132); a.det:SetText('Details')
-  a.grid = detailGrid(a, 410); a.grid:SetPoint('TOPLEFT', 14, -150)
+  a.det = text(a, 12, C.sub); a.det:SetPoint('TOPLEFT', 16, -150); a.det:SetText('Details')
+  a.grid = detailGrid(a, 408); a.grid:SetPoint('TOPLEFT', 16, -168)
 
-  a.cancel = button(a, 90, 28, 'Cancel', 'ghost'); a.cancel:SetPoint('BOTTOMRIGHT', -120, 12)
+  a.cancel = button(a, 90, 32, 'Cancel', 'ghost'); a.cancel:SetPoint('BOTTOMRIGHT', -124, 16)
   a.cancel:SetScript('OnClick', function() a:Hide() end)
-  a.block = button(a, 100, 28, 'Block', 'danger'); a.block:SetPoint('BOTTOMRIGHT', -14, 12)
+  a.block = button(a, 100, 32, 'Block', 'danger'); a.block:SetPoint('BOTTOMRIGHT', -16, 16)
   a.block:SetScript('OnClick', function()
     BL:Add(a.full, a.unit, a.days, a.source, a.ctx)
     a:Hide()
@@ -437,7 +584,7 @@ function BL:RefreshAddDetails(ctx)
   if not a or not a:IsShown() or a.ctx ~= ctx then return end
   if ctx.class then a.avatar:SetPlayer(a.full, ctx.class); a.name:SetTextColor(classColor(ctx.class)) end
   a.grid:SetRows(self:DetailRows(ctx))
-  a:SetHeight(150 + a.grid:GetHeight() + 56)
+  a:SetHeight(168 + a.grid:GetHeight() + 64)
 end
 
 function BL:RequestAdd(name, unit, source)
@@ -446,6 +593,10 @@ function BL:RequestAdd(name, unit, source)
   if self:IsBlocked(full) then self:Print(full .. ' is already on your BlackList.'); return end
   unit = unit or self:FindUnit(full)
   if unit then full = self:UnitFullName(unit) or full end
+  if full:lower() == (self:MyFullName() or ''):lower() then
+    self:ShowToast(full, "Can't add yourself", "You can't put your own character on it")
+    return
+  end
   if self.settings.quickBlock then self:Add(full, unit, nil, source); return end
   local a = self.addFrame
   local days, offense, forced = self:ProposedDays(full)
@@ -465,7 +616,7 @@ function BL:RequestAdd(name, unit, source)
   end
   a.det:SetText('Block type: |cffebebf2' .. self:BlockType(ctx) .. '|r')
   a.grid:SetRows(self:DetailRows(ctx))
-  a:SetHeight(150 + a.grid:GetHeight() + 56)
+  a:SetHeight(168 + a.grid:GetHeight() + 64)
   self:RefreshAddSegs()
   a:Show(); a:Raise()
 end
@@ -481,10 +632,9 @@ StaticPopupDialogs.BLACKLIST_ADD_NAME = {
 }
 
 local function buildToast()
-  local t = CreateFrame('Frame', 'BlackListToast', UIParent)
+  local t = CreateFrame('Frame', 'VettedToast', UIParent)
   t:SetSize(320, 60); t:SetPoint('TOP', 0, -150); t:SetFrameStrata('FULLSCREEN_DIALOG')
-  t:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-  t:SetBackdropColor(unpack(C.chrome)); t:SetBackdropBorderColor(C.danger[1], C.danger[2], C.danger[3], 0.7)
+  panel(t, 12, C.chrome, { C.danger[1], C.danger[2], C.danger[3], 0.7 })
   t:Hide()
   t.avatar = avatar(t, 36); t.avatar:SetPoint('LEFT', 12, 0)
   t.title = text(t, 13, { 1, 0.6, 0.6 }); t.title:SetPoint('TOPLEFT', t.avatar, 'TOPRIGHT', 10, 0)
@@ -496,7 +646,8 @@ function BL:ShowToast(full, title, body)
   local t = self.toast
   if not t then return end
   local e = self:Get(full)
-  t.avatar:SetPlayer(full, e and e.class)
+  local class = e and e.class or (full:lower() == (self:MyFullName() or ''):lower() and select(2, UnitClass('player')))
+  t.avatar:SetPlayer(full, class or nil)
   t.title:SetText(title); t.body:SetText(body)
   t.token = (t.token or 0) + 1
   local token = t.token
@@ -506,7 +657,10 @@ function BL:ShowToast(full, title, body)
   end)
 end
 
-local MENUS = { PLAYER = true, PARTY = true, RAID_PLAYER = true, RAID = true, FRIEND = true, CHAT_ROSTER = true, TARGET = true, FOCUS = true, ARENAENEMY = false }
+local MENUS = {
+  PLAYER = true, PARTY = true, RAID_PLAYER = true, RAID = true, FRIEND = true, FRIEND_OFFLINE = true,
+  GUILD = true, GUILD_OFFLINE = true, CHAT_ROSTER = true, TARGET = true, FOCUS = true, ARENAENEMY = false,
+}
 
 local function installMenu()
   if type(UnitPopup_ShowMenu) ~= 'function' then return end
@@ -564,7 +718,7 @@ end
 
 local function buildMinimap()
   if not Minimap then return end
-  local b = CreateFrame('Button', 'BlackListMinimapButton', Minimap)
+  local b = CreateFrame('Button', 'VettedMinimapButton', Minimap)
   b:SetSize(32, 32); b:SetFrameStrata('MEDIUM'); b:SetFrameLevel(Minimap:GetFrameLevel() + 8)
   local icon = b:CreateTexture(nil, 'BACKGROUND'); icon:SetTexture('Interface\\Icons\\Spell_Holy_Silence')
   icon:SetSize(20, 20); icon:SetPoint('TOPLEFT', 7, -6); icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -588,8 +742,8 @@ local function buildMinimap()
   end)
   b:SetScript('OnDragStop', function(self) self:SetScript('OnUpdate', nil) end)
   b:SetScript('OnEnter', function(self)
-    GameTooltip:SetOwner(self, 'ANCHOR_LEFT'); GameTooltip:SetText('BlackList')
-    GameTooltip:AddLine('Left-click: open the list', 1, 1, 1)
+    GameTooltip:SetOwner(self, 'ANCHOR_LEFT'); GameTooltip:SetText('Vetted')
+    GameTooltip:AddLine('Left-click: open Vetted', 1, 1, 1)
     GameTooltip:AddLine('Right-click: settings', 1, 1, 1)
     GameTooltip:AddLine('Drag: move around the minimap', 0.6, 0.8, 0.9)
     GameTooltip:Show()
@@ -603,4 +757,5 @@ end
 function BL:InstallUI()
   buildMain(); buildDetails(); buildAdd(); buildToast(); installMenu(); buildMinimap()
   if self.BuildSettings then self:BuildSettings() end
+  if self.BuildMenuPages then self:BuildMenuPages(self.frame) end
 end
