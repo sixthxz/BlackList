@@ -273,7 +273,7 @@ local function showArea(area)
     tip:ClearAllPoints(); tip:SetPoint('TOP', area, 'TOP', 0, -178)
     tip:ClearLines()
     tip:AddLine(me())
-    BL:KeysTooltip(tip, sampleName(), sampleDungeon(), 'join')
+    BL:KeysTooltip(tip, sampleName(), sampleDungeon(), 'line')
     tip:Show()
   end
 end

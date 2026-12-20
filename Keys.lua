@@ -255,17 +255,16 @@ function BL:KeyLine(dungeonName, title, ilvl)
   return ('%s  |cffffffff+%d%s|r%s'):format(abbr, low, high and ('/' .. high) or '', ilvlText(ilvl))
 end
 
--- How much the tooltips of applicants and players show: the compact summary ('line') unless the
+-- How much the tooltips of leaders, applicants and players show: the compact summary ('line') unless the
 -- player chose full details or holds Shift.
 function BL:KeysDetail()
   if self.settings.keysFull or IsShiftKeyDown() then return nil end
   return 'line'
 end
 
--- Tooltip: stars, the listed dungeon, then (unless compact) the best key of every dungeon and a
--- one-line summary.
--- mode: nil, everything; 'join', when you look for a group (no list of every dungeon: what
--- matters is this dungeon and how they play now); 'line', the stars, league and score.
+-- Tooltip. The summary always shows the same lines; full details (mode nil) only add, below it,
+-- the best key of every other dungeon, and the server's average chests next to "Last 40 keys".
+-- mode: nil, everything; 'line', the summary alone (see KeysDetail).
 function BL:KeysTooltip(tooltip, name, dungeon, mode)
   local d, r = data(), self:Keys(name)
   if not r then return end
@@ -275,62 +274,44 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
     tooltip:Show()
     return
   end
-  -- Performance: their last keys, how they play now.
-  tooltip:AddDoubleLine(self:StarsText(r.stars, 16), ('%s: %.1f'):format(self.KEYS_LABEL, r.stars), 1, 1, 1, 0.92, 0.92, 0.95)
-  local k = rankOf(r)
-  local cr, cg, cb = k.color:match('(%d+):(%d+):(%d+)')
-  local league = r.number and ('%s · Rank #%d'):format(k.name, r.number) or k.name
-  local function leagueLine()
-    tooltip:AddDoubleLine(league, ('Score: %d'):format(r.score), cr / 255, cg / 255, cb / 255, cr / 255, cg / 255, cb / 255)
-  end
-  local function timedLine()
-    tooltip:AddDoubleLine(('Last %d keys'):format(math.min(r.keys, WINDOW)), ('Timed: %d%%'):format(r.pct), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
-  end
-  -- Compact (players in the world, applicants): the stars, the league and score, how many keys
-  -- they time and, when there is a group's dungeon, their best key in it.
-  if mode == 'line' then
-    leagueLine(); timedLine()
-    if dungeon and d.dungeons[dungeon] then
-      tooltip:AddDoubleLine(d.dungeons[dungeon][2], self:BestText(self:KeysBest(r)[dungeon]), 0.5, 0.85, 0.98, 1, 1, 1)
-    end
-    tooltip:Show(); return
-  end
+  local full = mode ~= 'line'
   -- Chests rounded the way people say it ("+3 chest player"): the exact average depends on the
-  -- groups they get, so the decimals would promise more than they know. Next to it, what the
-  -- server gets in the same dungeons and levels: what the stars compare them with.
+  -- groups they get, so the decimals would promise more than they know.
   local function chestsText(avg, fmt)
     local c = math.floor(avg + 0.5)
     return c == 0 and 'mostly out of time' or fmt:format(c)
   end
-  timedLine()
-  tooltip:AddDoubleLine(chestsText(r.chests, '+%d chest player'), chestsText(r.normal, 'Server: +%d'), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
 
-  -- The season: league and score (and place, in the top league), then their best keys.
-  tooltip:AddLine(' ')
-  leagueLine()
-  -- The group's dungeon goes first, under its own label, and only there (not again in the list).
+  -- The summary. Performance: the stars, how they play now.
+  tooltip:AddDoubleLine(self:StarsText(r.stars, 16), ('%s: %.1f'):format(self.KEYS_LABEL, r.stars), 1, 1, 1, 0.92, 0.92, 0.95)
+  -- The season: league and score (and place, in the top league).
+  local k = rankOf(r)
+  local cr, cg, cb = k.color:match('(%d+):(%d+):(%d+)')
+  local league = r.number and ('%s · Rank #%d'):format(k.name, r.number) or k.name
+  tooltip:AddDoubleLine(league, ('Score: %d'):format(r.score), cr / 255, cg / 255, cb / 255, cr / 255, cg / 255, cb / 255)
+  -- Their last keys: how many they time and their chests. In full, the average the server gets in
+  -- the same dungeons and levels, what the stars compare them with.
+  tooltip:AddDoubleLine(('Last %d keys'):format(math.min(r.keys, WINDOW)), full and chestsText(r.normal, 'Server: +%d') or '',
+    0.82, 0.82, 0.86, 0.55, 0.55, 0.6)
+  tooltip:AddDoubleLine(('Timed: %d%%'):format(r.pct), chestsText(r.chests, '+%d chest player'), 0.92, 0.92, 0.95, 0.92, 0.92, 0.95)
+  -- The group's dungeon: their best key in it.
+  local best = self:KeysBest(r)
   if dungeon and d.dungeons[dungeon] then
-    tooltip:AddLine(' ')
-    -- The week's affix on the right, only when the key is +10 or more: below +10 there is none.
-    local b = self:KeysBest(r)[dungeon]
-    local week = b and b.level >= 10 and weekText(self:KeysWeek()) or ''
-    tooltip:AddDoubleLine('Best for this dungeon:', week, 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
-    tooltip:AddDoubleLine(d.dungeons[dungeon][2], self:BestText(self:KeysBest(r)[dungeon]), 0.5, 0.85, 0.98, 1, 1, 1)
+    tooltip:AddDoubleLine(d.dungeons[dungeon][2], self:BestText(best[dungeon]), 0.5, 0.85, 0.98, 1, 1, 1)
   end
-  if mode ~= 'join' then
-    tooltip:AddLine(' ')
-    local best = self:KeysBest(r)
-    -- The week's affix only when one of the keys listed is +10 or more.
-    local high = false
-    for i in ipairs(d.dungeons) do
-      if i ~= dungeon and best[i] and best[i].level >= 10 then high = true end
-    end
-    local week = high and self:KeysWeek()
-    tooltip:AddDoubleLine(week and 'Best for:' or 'Best by dungeon', weekText(week), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
-    for i, dg in ipairs(d.dungeons) do
-      if i ~= dungeon then
-        tooltip:AddDoubleLine(dg[2], self:BestText(best[i]), 0.79, 0.79, 0.83, 1, 1, 1)
-      end
+  if not full then tooltip:Show(); return end
+
+  -- Full details: every other dungeon. The week's affix only when a key shown is +10 or more.
+  tooltip:AddLine(' ')
+  local high = false
+  for i in ipairs(d.dungeons) do
+    if best[i] and best[i].level >= 10 then high = true end
+  end
+  local week = high and self:KeysWeek()
+  tooltip:AddDoubleLine(week and 'Best for:' or 'Best by dungeon', weekText(week), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
+  for i, dg in ipairs(d.dungeons) do
+    if i ~= dungeon then
+      tooltip:AddDoubleLine(dg[2], self:BestText(best[i]), 0.79, 0.79, 0.83, 1, 1, 1)
     end
   end
   tooltip:Show()
@@ -693,7 +674,7 @@ function BL:InstallKeys()
     hooksecurefunc('LFGListUtil_SetSearchEntryTooltip', function(tooltip, resultID)
       if not BL.settings.keysLFG then return end
       local _, activityID, _, _, _, _, _, _, _, _, _, _, leader = C_LFGList.GetSearchResultInfo(resultID)
-      if leader then BL:KeysTooltip(tooltip, leader, BL:KeysDungeon(activityID), 'join') end
+      if leader then BL:KeysTooltip(tooltip, leader, BL:KeysDungeon(activityID), BL:KeysDetail()) end
     end)
   end
   -- Players in the world: off by default. Compact or full, as for applicants.
