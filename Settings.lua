@@ -15,7 +15,8 @@ local BLOCK_TOGGLES = {
 
 local KEYS_TOGGLES = {
   { key = 'keysLFG', label = 'Mythic+ stars in Premade Groups', sub = 'Stars, league and best keys of applicants and leaders' },
-  { key = 'keysWorld', label = 'Mythic+ stars on player tooltips', sub = 'Off by default. Hold Shift for every dungeon' },
+  { key = 'keysWorld', label = 'Mythic+ stars on player tooltips', sub = 'Off by default' },
+  { key = 'keysFull', label = 'Full details on tooltips', sub = 'Best key of every dungeon. Off: a short summary, hold Shift for all' },
   { header = 'Dungeon groups to show', sub = 'Mythic+ groups always show' },
   { key = 'lfgMythic', label = 'Mythic' },
   { key = 'lfgHeroic', label = 'Heroic' },

@@ -24,6 +24,15 @@ local function readKeystone(link)
   -- On this server the link already carries the level: "[Keystone: Halls of Valor (6)]".
   local name, inLink = dungeon:match('^(.-)%s*%((%d+)%)$')
   if name then return name, tonumber(inLink) end
+  -- A keystone linked in chat is a "keystone:" link, not an item: "keystone:mapID:level:..." in
+  -- Legion, "keystone:itemID:mapID:level:..." later.
+  local data = link:match('|Hkeystone:([%d:]+)')
+  if data then
+    local f = {}
+    for n in data:gmatch('%d+') do f[#f + 1] = tonumber(n) end
+    local level = (f[1] and f[1] > 100000) and f[3] or f[2]
+    if level and level > 0 and level < 100 then return dungeon, level end
+  end
   scan = scan or CreateFrame('GameTooltip', 'VettedScanTip', nil, 'GameTooltipTemplate')
   scan:SetOwner(WorldFrame, 'ANCHOR_NONE')
   scan:SetHyperlink(link)
@@ -97,6 +106,10 @@ end
 -- linked in party chat is kept too, for members without it.
 local PREFIX = 'Vetted'
 local party = {} -- full name -> { dungeon, level, linked }
+-- Keystones linked to you in a whisper, kept half an hour, in or out of a group: someone asking
+-- you to list theirs.
+local whispered = {} -- full name -> { dungeon, level, t }
+local WHISPER_KEEP = 30 * 60
 if RegisterAddonMessagePrefix then RegisterAddonMessagePrefix(PREFIX) end
 
 local function sendMine(force)
@@ -129,13 +142,32 @@ function BL:GroupKeys()
       if k and k.dungeon then keys[#keys + 1] = { dungeon = k.dungeon, level = k.level, owner = name, linked = k.linked } end
     end
   end
+  -- Keys whispered to you, newest first, unless their owner's key is already in the list.
+  local shown, recent = {}, {}
+  for _, k in ipairs(keys) do if k.owner then shown[k.owner] = true end end
+  local now = GetTime()
+  for name, w in pairs(whispered) do
+    if now - w.t > WHISPER_KEEP then whispered[name] = nil
+    elseif not shown[name] then recent[#recent + 1] = { dungeon = w.dungeon, level = w.level, owner = name, whisper = true, t = w.t } end
+  end
+  table.sort(recent, function(a, b) return a.t > b.t end)
+  for _, k in ipairs(recent) do keys[#keys + 1] = k end
   return keys
 end
 
+-- A keystone link in a chat message: the bag item (item:138019) or, as the client sends it, a
+-- "keystone:" link. Returns the dungeon and level.
+local function linkedKey(msg)
+  local link = msg and (msg:match('(|c%x+|Hkeystone:.-|h.-|h|r)') or msg:match('(|c%x+|Hitem:138019:.-|h.-|h|r)'))
+  if link then return readKeystone(link) end
+end
+
+local GROUP_CHAT = { CHAT_MSG_PARTY = true, CHAT_MSG_PARTY_LEADER = true, CHAT_MSG_INSTANCE_CHAT = true, CHAT_MSG_INSTANCE_CHAT_LEADER = true }
+
 local events = CreateFrame('Frame')
 events:RegisterEvent('CHAT_MSG_ADDON')
-events:RegisterEvent('CHAT_MSG_PARTY')
-events:RegisterEvent('CHAT_MSG_PARTY_LEADER')
+for e in pairs(GROUP_CHAT) do events:RegisterEvent(e) end
+events:RegisterEvent('CHAT_MSG_WHISPER')
 events:RegisterEvent('GROUP_ROSTER_UPDATE')
 events:RegisterEvent('BAG_UPDATE_DELAYED')
 events:SetScript('OnEvent', function(_, event, a1, a2, a3, a4)
@@ -151,13 +183,17 @@ events:SetScript('OnEvent', function(_, event, a1, a2, a3, a4)
         party[sender] = dungeon ~= '' and { dungeon = dungeon, level = tonumber(level) > 0 and tonumber(level) or nil } or nil
       end
     end
-  elseif event == 'CHAT_MSG_PARTY' or event == 'CHAT_MSG_PARTY_LEADER' then
-    local link = a1 and a1:match('(|c%x+|Hitem:138019:.-|h.-|h|r)')
+  elseif GROUP_CHAT[event] or event == 'CHAT_MSG_WHISPER' then
+    if BL.debug and a1 and a1:find('|H', 1, true) then BL:Print('Chat link: ' .. a1:gsub('|', '||')) end
     local sender = BL:FullName(a2)
-    if link and sender and sender ~= BL:MyFullName() then
-      local dungeon, level = readKeystone(link)
+    if not sender or sender == BL:MyFullName() then return end
+    local dungeon, level = linkedKey(a1)
+    if not dungeon then return end
+    if event == 'CHAT_MSG_WHISPER' then
+      whispered[sender] = { dungeon = dungeon, level = level, t = GetTime() }
+    else
       local known = party[sender]
-      if dungeon and not (known and not known.linked) then party[sender] = { dungeon = dungeon, level = level, linked = true } end
+      if not (known and not known.linked) then party[sender] = { dungeon = dungeon, level = level, linked = true } end
     end
   elseif event == 'GROUP_ROSTER_UPDATE' then
     if not IsInGroup() then wipe(party); BL.sentKey = nil; BL.askedKeys = nil; return end
@@ -286,9 +322,24 @@ local function build()
   end)
   b:SetScript('OnLeave', function() GameTooltip:Hide() end)
   BL.keystoneBar = b
-  layout()
+  -- Blizzard can rebuild the buttons through a reference it took at load, which the global hook
+  -- never sees: then they showed for a moment before going. Laying out again whenever the page or
+  -- one of its buttons is shown runs before the frame is drawn, so a hidden category never shows.
+  local busy, hooked = false, {}
+  local function relayout()
+    if busy then return end
+    busy = true
+    local ok, err = pcall(layout)
+    for _, cb in ipairs(parent.CategoryButtons or {}) do
+      if not hooked[cb] then hooked[cb] = true; cb:HookScript('OnShow', relayout) end
+    end
+    busy = false
+    if not ok then geterrorhandler()(err) end
+  end
+  parent:HookScript('OnShow', relayout)
+  relayout()
   if type(LFGListCategorySelection_UpdateCategoryButtons) == 'function' then
-    hooksecurefunc('LFGListCategorySelection_UpdateCategoryButtons', layout)
+    hooksecurefunc('LFGListCategorySelection_UpdateCategoryButtons', relayout)
   end
 end
 
@@ -325,7 +376,7 @@ function BL:KeyMenu(anchor, keys)
       m.rows[i] = r
     end
     r.key:SetText(k.level and ('%s (%d)'):format(k.dungeon, k.level) or k.dungeon)
-    r.who:SetText(k.owner and (Ambiguate(k.owner, 'short') .. (k.linked and ' (linked)' or '')) or 'You')
+    r.who:SetText(k.owner and (Ambiguate(k.owner, 'short') .. (k.whisper and ' (whisper)' or k.linked and ' (linked)' or '')) or 'You')
     r:SetScript('OnClick', function() m:Hide(); listKey(k.dungeon, k.level) end)
     r:Show()
   end

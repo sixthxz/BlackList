@@ -359,6 +359,8 @@ end
 
 function BL:Toggle()
   if not self.frame then return end
+  -- Opened while it is being drawn unseen after login: just show it.
+  if self.warming then self.warming = nil; self.frame:SetAlpha(1); self:Refresh(); return end
   if self.frame:IsShown() then self.frame:Hide() else self.frame:Show(); self:Refresh() end
 end
 
@@ -673,7 +675,7 @@ local function installMenu()
     local label, action
     if BL:IsBlocked(full) then
       label = '|cffff5a5aOn your BlackList|r'
-      action = function() BL.frame:Show(); BL:Refresh(); BL:ShowDetails(BL:Get(full)) end
+      action = function() BL.warming = nil; BL.frame:SetAlpha(1); BL.frame:Show(); BL:Refresh(); BL:ShowDetails(BL:Get(full)) end
     else
       label = 'Add to BlackList'
 
@@ -758,4 +760,22 @@ function BL:InstallUI()
   buildMain(); buildDetails(); buildAdd(); buildToast(); installMenu(); buildMinimap()
   if self.BuildSettings then self:BuildSettings() end
   if self.BuildMenuPages then self:BuildMenuPages(self.frame) end
+  -- The first time a window is drawn the game loads its textures and lays out its text, and on a
+  -- slow PC that shows: the rounded corners first, the rest a moment later. Drawing it once,
+  -- unseen, a few seconds after login leaves it ready for the first /vt.
+  C_Timer.After(3, function() BL:Prewarm() end)
+end
+
+-- Draw the main window once, almost transparent, then hide it again. Opening it meanwhile
+-- (Toggle) just keeps it.
+function BL:Prewarm()
+  local f = self.frame
+  if not f or f:IsShown() or InCombatLockdown() then return end
+  self.warming = true
+  f:SetAlpha(0.01); f:Show(); self:Refresh()
+  C_Timer.After(0.3, function()
+    if not self.warming then return end
+    self.warming = nil
+    f:Hide(); f:SetAlpha(1)
+  end)
 end

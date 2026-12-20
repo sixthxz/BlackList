@@ -255,10 +255,17 @@ function BL:KeyLine(dungeonName, title, ilvl)
   return ('%s  |cffffffff+%d%s|r%s'):format(abbr, low, high and ('/' .. high) or '', ilvlText(ilvl))
 end
 
+-- How much the tooltips of applicants and players show: the compact summary ('line') unless the
+-- player chose full details or holds Shift.
+function BL:KeysDetail()
+  if self.settings.keysFull or IsShiftKeyDown() then return nil end
+  return 'line'
+end
+
 -- Tooltip: stars, the listed dungeon, then (unless compact) the best key of every dungeon and a
 -- one-line summary.
 -- mode: nil, everything; 'join', when you look for a group (no list of every dungeon: what
--- matters is this dungeon and how they play now); 'line', the stars alone.
+-- matters is this dungeon and how they play now); 'line', the stars, league and score.
 function BL:KeysTooltip(tooltip, name, dungeon, mode)
   local d, r = data(), self:Keys(name)
   if not r then return end
@@ -270,7 +277,24 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
   end
   -- Performance: their last keys, how they play now.
   tooltip:AddDoubleLine(self:StarsText(r.stars, 16), ('%s: %.1f'):format(self.KEYS_LABEL, r.stars), 1, 1, 1, 0.92, 0.92, 0.95)
-  if mode == 'line' then tooltip:Show(); return end
+  local k = rankOf(r)
+  local cr, cg, cb = k.color:match('(%d+):(%d+):(%d+)')
+  local league = r.number and ('%s · Rank #%d'):format(k.name, r.number) or k.name
+  local function leagueLine()
+    tooltip:AddDoubleLine(league, ('Score: %d'):format(r.score), cr / 255, cg / 255, cb / 255, cr / 255, cg / 255, cb / 255)
+  end
+  local function timedLine()
+    tooltip:AddDoubleLine(('Last %d keys'):format(math.min(r.keys, WINDOW)), ('Timed: %d%%'):format(r.pct), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
+  end
+  -- Compact (players in the world, applicants): the stars, the league and score, how many keys
+  -- they time and, when there is a group's dungeon, their best key in it.
+  if mode == 'line' then
+    leagueLine(); timedLine()
+    if dungeon and d.dungeons[dungeon] then
+      tooltip:AddDoubleLine(d.dungeons[dungeon][2], self:BestText(self:KeysBest(r)[dungeon]), 0.5, 0.85, 0.98, 1, 1, 1)
+    end
+    tooltip:Show(); return
+  end
   -- Chests rounded the way people say it ("+3 chest player"): the exact average depends on the
   -- groups they get, so the decimals would promise more than they know. Next to it, what the
   -- server gets in the same dungeons and levels: what the stars compare them with.
@@ -278,15 +302,12 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
     local c = math.floor(avg + 0.5)
     return c == 0 and 'mostly out of time' or fmt:format(c)
   end
-  tooltip:AddDoubleLine(('Last %d keys'):format(math.min(r.keys, WINDOW)), ('Timed: %d%%'):format(r.pct), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
+  timedLine()
   tooltip:AddDoubleLine(chestsText(r.chests, '+%d chest player'), chestsText(r.normal, 'Server: +%d'), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
 
   -- The season: league and score (and place, in the top league), then their best keys.
   tooltip:AddLine(' ')
-  local k = rankOf(r)
-  local cr, cg, cb = k.color:match('(%d+):(%d+):(%d+)')
-  local league = r.number and ('%s · Rank #%d'):format(k.name, r.number) or k.name
-  tooltip:AddDoubleLine(league, ('Score: %d'):format(r.score), cr / 255, cg / 255, cb / 255, cr / 255, cg / 255, cb / 255)
+  leagueLine()
   -- The group's dungeon goes first, under its own label, and only there (not again in the list).
   if dungeon and d.dungeons[dungeon] then
     tooltip:AddLine(' ')
@@ -545,7 +566,7 @@ local function updateApplicant(member, appID, memberIdx)
     member.blKeysHover = true
     member:HookScript('OnEnter', function(s)
       if BL.settings.keysLFG and GameTooltip:IsOwned(s) and s.blKeysName then
-        BL:KeysTooltip(GameTooltip, s.blKeysName, activeDungeon())
+        BL:KeysTooltip(GameTooltip, s.blKeysName, activeDungeon(), BL:KeysDetail())
       end
     end)
   end
@@ -675,14 +696,14 @@ function BL:InstallKeys()
       if leader then BL:KeysTooltip(tooltip, leader, BL:KeysDungeon(activityID), 'join') end
     end)
   end
-  -- Players in the world: off by default. One line; every dungeon while Shift is held.
+  -- Players in the world: off by default. Compact or full, as for applicants.
   GameTooltip:HookScript('OnTooltipSetUnit', function(tooltip)
     if not BL.settings.keysWorld then return end
     local _, unit = tooltip:GetUnit()
     if not unit or not UnitIsPlayer(unit) then return end
     local name = BL:UnitFullName(unit)
     if BL:Keys(name) then
-      BL:KeysTooltip(tooltip, name, nil, not IsShiftKeyDown() and 'line' or nil)
+      BL:KeysTooltip(tooltip, name, nil, BL:KeysDetail())
     elseif data() and UnitLevel(unit) == (GetMaxPlayerLevel and GetMaxPlayerLevel() or 110) then
       -- Not in the data: say so, or it looks as if the option did nothing.
       tooltip:AddLine('No Mythic+ keys this season', 0.82, 0.82, 0.86)
