@@ -26,11 +26,14 @@ local nameLeft
 -- their last keys, like op.gg: how they play now, always gold. Leagues 1 and 2 share white.
 -- Names of leagues 2-4 are placeholders until they are chosen.
 local LEAGUES = {
-  { top = true, name = 'Top 200', color = '255:128:0', rgb = { 1, 0.5, 0 }, fx = 3 },
-  { min = 1400, name = 'Pumper', color = '185:95:255', rgb = { 0.73, 0.37, 1 }, fx = 2 },
-  { min = 1200, name = 'League 4', color = '64:156:255', rgb = { 0.25, 0.61, 1 }, fx = 1 },
-  { min = 1000, name = 'League 3', color = '30:255:0' },
-  { min = 706, name = 'League 2', color = '255:255:255' },
+  -- Effects on the name (fx, see newFx): 1 a soft glow; 3 a flickering glow, underline, shine and
+  -- rising embers (embers: their colors, fire when not given); 4 the legendary forge.
+  { top = true, name = 'Top 200', color = '255:128:0', rgb = { 1, 0.5, 0 }, fx = 4 },
+  { min = 1400, name = 'Pusher', color = '185:95:255', rgb = { 0.73, 0.37, 1 }, fx = 3,
+    embers = { { 0.55, 0.2, 1 }, { 0.75, 0.42, 1 }, { 0.93, 0.78, 1 } } },
+  { min = 1200, name = 'Pumper', color = '64:156:255', rgb = { 0.25, 0.61, 1 }, fx = 1 },
+  { min = 1000, name = 'Pugger', color = '30:255:0' },
+  { min = 706, name = 'Casual', color = '255:255:255' },
   { min = 0, name = 'Fresh', color = '255:255:255' },
 }
 local function rankOf(r)
@@ -262,8 +265,53 @@ function BL:KeysDetail()
   return 'line'
 end
 
+-- A hovered player's tooltip (leader, applicant, player in the world). The summary ends with a hint
+-- to hold Shift, and pressing or letting go of Shift while the tooltip is open redraws it: the
+-- lines above ours (the game's) are copied, the tooltip cleared, and ours added again.
+local hover -- { tooltip, owner, name, dungeon, start = lines before ours }
+function BL:KeysHover(tooltip, name, dungeon)
+  local start = tooltip:NumLines()
+  local mode = self:KeysDetail()
+  if not self:KeysTooltip(tooltip, name, dungeon, mode) then hover = nil; return end
+  hover = { tooltip = tooltip, owner = tooltip:GetOwner(), name = name, dungeon = dungeon, start = start }
+  if mode == 'line' then
+    tooltip:AddLine('Hold Shift for more', 0.55, 0.55, 0.6)
+    tooltip:Show()
+  end
+end
+
+local function redraw()
+  local h = hover
+  if not h or BL.settings.keysFull then return end
+  local tip = h.tooltip
+  if not tip:IsShown() or tip:GetOwner() ~= h.owner then hover = nil; return end
+  local name, lines = tip:GetName(), {}
+  for i = 1, h.start do
+    local l, r = _G[name .. 'TextLeft' .. i], _G[name .. 'TextRight' .. i]
+    local rt = r and r:IsShown() and r:GetText()
+    lines[i] = { l and l:GetText() or ' ', { l:GetTextColor() }, rt, rt and { r:GetTextColor() } }
+  end
+  tip:ClearLines()
+  for _, ln in ipairs(lines) do
+    local lc = ln[2]
+    if ln[3] then
+      local rc = ln[4]
+      tip:AddDoubleLine(ln[1], ln[3], lc[1], lc[2], lc[3], rc[1], rc[2], rc[3])
+    else
+      tip:AddLine(ln[1], lc[1], lc[2], lc[3], true)
+    end
+  end
+  BL:KeysHover(tip, h.name, h.dungeon)
+end
+
+local shift = CreateFrame('Frame')
+shift:RegisterEvent('MODIFIER_STATE_CHANGED')
+shift:SetScript('OnEvent', function(_, _, key)
+  if key == 'LSHIFT' or key == 'RSHIFT' then redraw() end
+end)
+
 -- Tooltip. The summary always shows the same lines; full details (mode nil) only add, below it,
--- the best key of every other dungeon, and the server's average chests next to "Last 40 keys".
+-- the best key of every other dungeon.
 -- mode: nil, everything; 'line', the summary alone (see KeysDetail).
 function BL:KeysTooltip(tooltip, name, dungeon, mode)
   local d, r = data(), self:Keys(name)
@@ -277,9 +325,11 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
   local full = mode ~= 'line'
   -- Chests rounded the way people say it ("+3 chest player"): the exact average depends on the
   -- groups they get, so the decimals would promise more than they know.
+  -- Colored like item quality: out of time red, +1 white, +2 green, +3 gold (the stars' gold).
+  local CHEST_COLOR = { [0] = 'ff6b6b', 'ffffff', '1eff00', 'ffc94d' }
   local function chestsText(avg, fmt)
-    local c = math.floor(avg + 0.5)
-    return c == 0 and 'mostly out of time' or fmt:format(c)
+    local c = math.max(0, math.min(3, math.floor(avg + 0.5)))
+    return ('|cff%s%s|r'):format(CHEST_COLOR[c], c == 0 and 'mostly out of time' or fmt:format(c))
   end
 
   -- The summary. Performance: the stars, how they play now.
@@ -289,23 +339,27 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
   local cr, cg, cb = k.color:match('(%d+):(%d+):(%d+)')
   local league = r.number and ('%s · Rank #%d'):format(k.name, r.number) or k.name
   tooltip:AddDoubleLine(league, ('Score: %d'):format(r.score), cr / 255, cg / 255, cb / 255, cr / 255, cg / 255, cb / 255)
-  -- Their last keys: how many they time and their chests. In full, the average the server gets in
-  -- the same dungeons and levels, what the stars compare them with.
-  tooltip:AddDoubleLine(('Last %d keys'):format(math.min(r.keys, WINDOW)), full and chestsText(r.normal, 'Server: +%d') or '',
-    0.82, 0.82, 0.86, 0.55, 0.55, 0.6)
+  local leagueLine = tooltip:NumLines()
+  -- Their last keys: how many they time and their chests. (What the server gets in the same keys,
+  -- r.normal, only feeds the stars: rounded it is +2 for nearly everyone.)
+  tooltip:AddLine(('Last %d keys'):format(math.min(r.keys, WINDOW)), 0.82, 0.82, 0.86)
   tooltip:AddDoubleLine(('Timed: %d%%'):format(r.pct), chestsText(r.chests, '+%d chest player'), 0.92, 0.92, 0.95, 0.92, 0.92, 0.95)
-  -- The group's dungeon: their best key in it.
+  -- The group's dungeon (looking for a group, accepting applicants): their best key in it, under
+  -- its own label with the week's affix, which only exists from +10.
   local best = self:KeysBest(r)
   if dungeon and d.dungeons[dungeon] then
-    tooltip:AddDoubleLine(d.dungeons[dungeon][2], self:BestText(best[dungeon]), 0.5, 0.85, 0.98, 1, 1, 1)
+    tooltip:AddLine(' ')
+    local b = best[dungeon]
+    tooltip:AddDoubleLine('Best for this dungeon:', b and b.level >= 10 and weekText(self:KeysWeek()) or '', 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
+    tooltip:AddDoubleLine(d.dungeons[dungeon][2], self:BestText(b), 0.5, 0.85, 0.98, 1, 1, 1)
   end
-  if not full then tooltip:Show(); return end
+  if not full then tooltip:Show(); self:TipFx(tooltip, leagueLine, k); return true end
 
   -- Full details: every other dungeon. The week's affix only when a key shown is +10 or more.
   tooltip:AddLine(' ')
   local high = false
   for i in ipairs(d.dungeons) do
-    if best[i] and best[i].level >= 10 then high = true end
+    if i ~= dungeon and best[i] and best[i].level >= 10 then high = true end
   end
   local week = high and self:KeysWeek()
   tooltip:AddDoubleLine(week and 'Best for:' or 'Best by dungeon', weekText(week), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
@@ -315,9 +369,11 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
     end
   end
   tooltip:Show()
+  self:TipFx(tooltip, leagueLine, k)
+  return true
 end
 
--- The league in a row, small, in its color: "Pumper", "Top 200 #57". Empty without a league.
+-- The league in a row, small, in its color: "Pusher", "Top 200 #57". Empty without a league.
 function BL:LeagueText(name)
   local r = self:Keys(name)
   if not r or not r.stars then return '' end
@@ -335,14 +391,20 @@ local function rowLabel(row)
   return row.blKeys
 end
 
--- Effect on a row's name for leagues 4 and up (the stars only take the league's color). Built once
+-- Effect on a row's name, by the league's fx (the stars only take the league's color). Built once
 -- per row; every texture is additive light.
--- Each league keeps the one below and adds a layer:
---   1 (league 4): a soft glow behind the name that breathes.
---   2 (league 5): + a line of light under the name, and a shine that crosses it.
---   3 (league 6, the top 200): + embers that rise, shrink and go out, in red, orange and yellow; the glow
---                   flickers like a fire.
+--   1 (Pumper): a soft glow behind the name that breathes.
+--   2 (unused now): + a line of light under the name, and a shine that crosses it.
+--   3 (Pusher): + embers that rise, shrink and go out (the league's colors, else fire); the glow
+--      flickers like a fire.
+--   4 (Top 200): the legendary forge. Fire only in the underline (a 16-cell flipbook in three
+--      strips, out of step), a molten line, forge sparks that fall back with gravity and a double
+--      shine every 4 s, like a legendary item. Driven by an OnUpdate while shown.
 local EMBERS = 10
+local SOFTLINE, SPARK, FIREFLIP = MEDIA .. 'softline128', MEDIA .. 'spark8x32', MEDIA .. 'fireflip256'
+local FORGE_SPARKS = 12
+local FORGE_FIRE = { { at = 0.2, offset = 0 }, { at = 0.5, offset = 5, mirror = true }, { at = 0.8, offset = 11 } }
+local SPARK_COLORS = { { 0, 1, 1, 1 }, { 0.25, 1, 0.88, 0.5 }, { 0.7, 1, 0.54, 0.13 }, { 1, 0.69, 0.19, 0 } }
 local FIRE = { { 1, 0.25, 0.05 }, { 1, 0.5, 0.05 }, { 1, 0.78, 0.2 } }
 
 local function newFx(row)
@@ -383,8 +445,6 @@ local function newFx(row)
     e:SetTexture(GLOW); e:SetBlendMode('ADD'); e:SetAlpha(0)
     local size = 4 + (i * 7) % 5
     e:SetSize(size, size)
-    local c = FIRE[i % 3 + 1]
-    e:SetVertexColor(c[1], c[2], c[3])
     local g = e:CreateAnimationGroup()
     g:SetLooping('REPEAT')
     local delay, life = (i * 0.29) % 1.3, 0.8 + (i * 0.13) % 0.6
@@ -401,10 +461,144 @@ local function newFx(row)
   return fx
 end
 
+-- Flicker: two sines at unrelated rates, between lo and hi (no table, no noise texture).
+local function flicker(t, hz, seed, lo, hi)
+  local n = 0.65 * math.sin(t * hz * 6.283 + seed) + 0.35 * math.sin(t * hz * 17.1 + seed * 3.7)
+  return lo + (hi - lo) * (0.5 + 0.5 * n)
+end
+
+local function sparkColor(a)
+  for i = 2, #SPARK_COLORS do
+    local p, q = SPARK_COLORS[i - 1], SPARK_COLORS[i]
+    if a <= q[1] then
+      local f = (a - p[1]) / (q[1] - p[1])
+      return p[2] + (q[2] - p[2]) * f, p[3] + (q[3] - p[3]) * f, p[4] + (q[4] - p[4]) * f
+    end
+  end
+  local c = SPARK_COLORS[#SPARK_COLORS]
+  return c[2], c[3], c[4]
+end
+
+local function forgeTick(fx, dt)
+  local f = fx.forge
+  local t = f.t + dt
+  f.t = t
+  local w = fx:GetWidth()
+  -- Fire: each strip shows its own cell of the 4x4 atlas, 14 cells a second.
+  for _, s in ipairs(f.fire) do
+    local cell = math.floor(t * 14 + s.offset) % 16
+    local l, r = (cell % 4) / 4, (cell % 4 + 1) / 4
+    local top, bottom = math.floor(cell / 4) / 4, (math.floor(cell / 4) + 1) / 4
+    if s.mirror then l, r = r, l end
+    s.tex:SetTexCoord(l, r, top, bottom)
+  end
+  fx.glow:SetAlpha(flicker(t, 0.5, 1.3, 0.6, 1))
+  f.molten:SetAlpha(flicker(t, 0.7, 4.1, 0.75, 1))
+  -- Sparks: 4 a second and a burst of 8 every 4 s, from the underline, up then down.
+  f.acc = f.acc + 4 * dt
+  local burst = math.floor((t - 0.4) / 4)
+  local born = math.floor(f.acc)
+  f.acc = f.acc - born
+  if burst > f.burst then f.burst = burst; born = born + 8 end
+  for _, p in ipairs(f.sparks) do
+    if born > 0 and not p.alive then
+      born = born - 1
+      p.alive, p.age = true, 0
+      p.life = 0.35 + math.random() * 0.35
+      p.size = 1.5 + math.random()
+      p.u, p.v = math.random() * w, -2 + math.random() * 2
+      p.vx, p.vy = -14 + math.random() * 28, 20 + math.random() * 16
+    end
+    if p.alive then
+      p.age = p.age + dt
+      if p.age >= p.life then
+        p.alive = false; p.tex:Hide()
+      else
+        local damp = math.exp(-0.4 * dt)
+        p.vy = (p.vy - 45 * dt) * damp; p.vx = p.vx * damp
+        p.u, p.v = p.u + p.vx * dt, p.v + p.vy * dt
+        local a = p.age / p.life
+        local speed = math.sqrt(p.vx * p.vx + p.vy * p.vy)
+        p.tex:SetSize(p.size, p.size * 4 * (1 + speed * 0.015))
+        p.tex:SetRotation(math.atan2(p.vy, p.vx) - math.pi / 2)
+        p.tex:SetVertexColor(sparkColor(a))
+        p.tex:SetAlpha(a < 0.7 and (1 - a * 0.14) or 0.9 * (1 - a) / 0.3)
+        p.tex:ClearAllPoints(); p.tex:SetPoint('CENTER', fx, 'BOTTOMLEFT', p.u, p.v)
+        p.tex:Show()
+      end
+    end
+  end
+end
+
+-- The forge's own pieces, made the first time a row shows a top 200 name.
+local function forgeParts(fx)
+  if fx.forge then return fx.forge end
+  local f = { t = math.random() * 4, acc = 0, burst = 0, fire = {}, sparks = {}, shines = {} }
+  for i, s in ipairs(FORGE_FIRE) do
+    local tex = fx:CreateTexture(nil, 'BORDER')
+    tex:SetTexture(FIREFLIP); tex:SetBlendMode('ADD'); tex:SetVertexColor(1, 0.48, 0.09, 0.9)
+    f.fire[i] = { tex = tex, at = s.at, offset = s.offset, mirror = s.mirror }
+  end
+  f.molten = fx:CreateTexture(nil, 'ARTWORK')
+  f.molten:SetTexture(SOFTLINE); f.molten:SetBlendMode('ADD'); f.molten:SetVertexColor(1, 0.82, 0.48)
+  -- Double shine: a soft bar and a fainter one 0.25 s behind, every 4 s.
+  for i, spec in ipairs({ { 10, 0.5, 0 }, { 6, 0.35, 0.25 } }) do
+    local tex = fx:CreateTexture(nil, 'OVERLAY')
+    tex:SetTexture(SHINE); tex:SetBlendMode('ADD'); tex:SetVertexColor(1, 0.94, 0.78, spec[2])
+    tex:SetRotation(math.rad(15))
+    local g = tex:CreateAnimationGroup()
+    g:SetLooping('REPEAT')
+    local move = g:CreateAnimation('Translation')
+    move:SetDuration(0.8); move:SetSmoothing('IN_OUT'); move:SetStartDelay(spec[3]); move:SetEndDelay(4 - 0.8 - spec[3])
+    local inA = g:CreateAnimation('Alpha')
+    inA:SetFromAlpha(0); inA:SetToAlpha(1); inA:SetDuration(0.15); inA:SetStartDelay(spec[3])
+    local outA = g:CreateAnimation('Alpha')
+    outA:SetFromAlpha(1); outA:SetToAlpha(0); outA:SetDuration(0.2); outA:SetStartDelay(spec[3] + 0.6)
+    f.shines[i] = { tex = tex, anim = g, move = move, width = spec[1] }
+  end
+  for i = 1, FORGE_SPARKS do
+    local tex = fx:CreateTexture(nil, 'OVERLAY')
+    tex:SetTexture(SPARK); tex:SetBlendMode('ADD'); tex:Hide()
+    f.sparks[i] = { tex = tex, alive = false }
+  end
+  fx.forge = f
+  return f
+end
+
+local function stopForge(fx)
+  local f = fx.forge
+  if not f then return end
+  fx:SetScript('OnUpdate', nil)
+  for _, s in ipairs(f.fire) do s.tex:Hide() end
+  f.molten:Hide()
+  for _, s in ipairs(f.shines) do s.anim:Stop(); s.tex:Hide() end
+  for _, p in ipairs(f.sparks) do p.alive = false; p.tex:Hide() end
+end
+
+local function startForge(fx, w, h)
+  local f = forgeParts(fx)
+  for _, s in ipairs(f.fire) do
+    s.tex:ClearAllPoints(); s.tex:SetPoint('BOTTOM', fx, 'BOTTOMLEFT', w * s.at, -3)
+    s.tex:SetSize(w * 0.46, 10); s.tex:Show()
+  end
+  f.molten:ClearAllPoints()
+  f.molten:SetPoint('LEFT', fx, 'BOTTOMLEFT', -5, -2); f.molten:SetPoint('RIGHT', fx, 'BOTTOMRIGHT', 5, -2)
+  f.molten:SetHeight(2); f.molten:Show()
+  for _, s in ipairs(f.shines) do
+    s.tex:SetSize(s.width, h + 8)
+    s.tex:ClearAllPoints(); s.tex:SetPoint('CENTER', fx, 'LEFT', 2, 1)
+    s.move:SetOffset(w - 4, 0)
+    s.tex:Show()
+    if not s.anim:IsPlaying() then s.anim:Play() end
+  end
+  fx:SetScript('OnUpdate', forgeTick)
+end
+
 local function stopFx(fx)
   if not fx then return end
   fx.glowAnim:Stop(); fx.lineAnim:Stop(); fx.shineAnim:Stop()
   for _, e in ipairs(fx.embers) do e.anim:Stop() end
+  stopForge(fx)
   fx.level = nil
   fx:Hide()
 end
@@ -416,6 +610,21 @@ local function setFx(row, nameText, name)
   local rank = r and r.stars and rankOf(r)
   if not BL.settings.keysLFG then stopFx(row.blFx); return end
   applyFx(row, nameText, rank)
+end
+
+-- The league's effect on the league line of a tooltip, to tell players apart at a glance. It goes
+-- when the tooltip is cleared or hidden (Shift redraws it, and puts it back).
+function BL:TipFx(tooltip, line, rank)
+  if not self.settings.keysTipFx or not (rank and rank.fx) then return end
+  local text = tooltip.GetName and tooltip:GetName() and _G[tooltip:GetName() .. 'TextLeft' .. line]
+  if not text then return end
+  if not tooltip.blFxHooked then
+    tooltip.blFxHooked = true
+    local function off() stopFx(tooltip.blFx) end
+    tooltip:HookScript('OnHide', off)
+    if tooltip:HasScript('OnTooltipCleared') then tooltip:HookScript('OnTooltipCleared', off) end
+  end
+  applyFx(tooltip, text, rank)
 end
 
 -- A league's effect on any name, also outside the group finder (the guide shows each one).
@@ -438,13 +647,25 @@ applyFx = function(row, nameText, rank)
   fx:ClearAllPoints(); fx:SetPoint('LEFT', nameText, 'LEFT', 0, 0); fx:SetSize(w, h)
 
   if fx.level ~= level then
-    -- The fire flickers fast; the others breathe slowly.
+    -- The glow only breathes, slowly, at every level: it marks the name, it says nothing by its
+    -- speed. The fire's glow breathes a little faster and deeper; the forge's from its OnUpdate.
     fx.glowAnim:Stop()
-    fx.pulse:SetDuration(level == 3 and 0.25 or 1.4)
+    fx.glow:SetAlpha(1)
+    if fx.level == 4 then stopForge(fx) end
+    fx.pulse:SetDuration(level == 3 and 1 or 1.4)
     fx.pulse:SetFromAlpha(level == 3 and 0.6 or 0.35)
     fx.level = level
   end
   local cr, cg, cb = unpack(rank.rgb)
+  if level == 4 then
+    fx.glow:SetVertexColor(cr, cg, cb, 0.55)
+    fx.lineAnim:Stop(); fx.line:Hide()
+    fx.shineAnim:Stop(); fx.shine:Hide()
+    for _, e in ipairs(fx.embers) do e.anim:Stop(); e:Hide() end
+    startForge(fx, w, h)
+    fx:Show()
+    return
+  end
   fx.glow:SetVertexColor(cr, cg, cb, level == 1 and 0.3 or level == 2 and 0.45 or 0.6)
   if not fx.glowAnim:IsPlaying() then fx.glowAnim:Play() end
 
@@ -463,8 +684,11 @@ applyFx = function(row, nameText, rank)
     fx.shineAnim:Stop(); fx.shine:Hide()
   end
 
-  for _, e in ipairs(fx.embers) do
+  local palette = rank.embers or FIRE
+  for i, e in ipairs(fx.embers) do
     if level >= 3 then
+      local c = palette[i % 3 + 1]
+      e:SetVertexColor(c[1], c[2], c[3])
       e:ClearAllPoints(); e:SetPoint('CENTER', fx, 'BOTTOMLEFT', w * e.x, 2)
       e:Show()
       if not e.anim:IsPlaying() then e.anim:Play() end
@@ -547,7 +771,7 @@ local function updateApplicant(member, appID, memberIdx)
     member.blKeysHover = true
     member:HookScript('OnEnter', function(s)
       if BL.settings.keysLFG and GameTooltip:IsOwned(s) and s.blKeysName then
-        BL:KeysTooltip(GameTooltip, s.blKeysName, activeDungeon(), BL:KeysDetail())
+        BL:KeysHover(GameTooltip, s.blKeysName, activeDungeon())
       end
     end)
   end
@@ -674,7 +898,7 @@ function BL:InstallKeys()
     hooksecurefunc('LFGListUtil_SetSearchEntryTooltip', function(tooltip, resultID)
       if not BL.settings.keysLFG then return end
       local _, activityID, _, _, _, _, _, _, _, _, _, _, leader = C_LFGList.GetSearchResultInfo(resultID)
-      if leader then BL:KeysTooltip(tooltip, leader, BL:KeysDungeon(activityID), BL:KeysDetail()) end
+      if leader then BL:KeysHover(tooltip, leader, BL:KeysDungeon(activityID)) end
     end)
   end
   -- Players in the world: off by default. Compact or full, as for applicants.
@@ -684,7 +908,7 @@ function BL:InstallKeys()
     if not unit or not UnitIsPlayer(unit) then return end
     local name = BL:UnitFullName(unit)
     if BL:Keys(name) then
-      BL:KeysTooltip(tooltip, name, nil, BL:KeysDetail())
+      BL:KeysHover(tooltip, name, nil)
     elseif data() and UnitLevel(unit) == (GetMaxPlayerLevel and GetMaxPlayerLevel() or 110) then
       -- Not in the data: say so, or it looks as if the option did nothing.
       tooltip:AddLine('No Mythic+ keys this season', 0.82, 0.82, 0.86)

@@ -196,7 +196,7 @@ local GUIDE = {
   { 'welcome', 'Welcome to Vetted',
     'Vetted shows every player\'s Mythic+ record: their league for the season, and stars for how they play now. It also keeps your BlackList.' },
   { 'leagues', 'Score and leagues',
-    'Your score adds up your best key in each dungeon this season. It puts you in a league, and from League 4 up your name glows.' },
+    'Your score adds up your best key in each dungeon this season. It puts you in a league, and from Pumper up your name glows.' },
   { 'stars', 'Stars: Performance',
     'Stars rate your last 40 keys: your chests against what the server usually gets in the same dungeon at the same level.' },
   { 'hover', 'Hover a player',
@@ -315,7 +315,11 @@ function BL:RefreshMenuPage(section)
       page.none:Show()
     end
     local updated = VettedKeys and VettedKeys.updated
-    page.updated:SetText(updated and ('Data from ' .. date('%b %d, %H:%M', updated)) or '')
+    local text = updated and ('Data from ' .. date('%b %d, %H:%M', updated)) or ''
+    -- The whole server this season (every key): average chests and % in time.
+    local sc, st = VettedKeys and VettedKeys.serverChests, VettedKeys and VettedKeys.serverTimed
+    if sc and st then text = ('%s  ·  Server average: +%.1f chests  ·  %d%% timed'):format(text, sc / 10, st) end
+    page.updated:SetText(text)
   elseif section == 'guide' then
     refreshGuide(f.pages.guide)
   end

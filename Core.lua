@@ -20,6 +20,7 @@ local DEFAULTS = {
   ignoreGlobal = false,
   keysLFG = true,
   keysWorld = false,
+  keysTipFx = true, -- league effects on the league line of tooltips
   keysFull = false, -- tooltips: compact summary (Shift for everything) or every detail
   lfgMythic = true, -- dungeon groups shown in Premade Groups, by difficulty (Mythic+ always)
   lfgHeroic = true,
