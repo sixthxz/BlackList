@@ -72,11 +72,15 @@ and public channels are never kept.
 ## Updates
 
 The Mythic+ data changes every hour. The updater downloads it in the background, checks it against
-its published SHA-256 and only replaces your copy with a complete, newer one. It can also update the
-addon itself. `/reload` in WoW (or log in again) to load new data.
+its published SHA-256 and only replaces your copy with a complete, newer one. `/reload` in WoW (or
+log in again) to load new data.
 
 - Windows: `Vetted Updater.cmd` in the addon folder (turn the hourly update on or off, or update now).
 - Mac and Linux: `bash vetted-updater.sh`.
+
+**New versions of Vetted:** download the newest `Vetted.zip` from
+[Releases](https://github.com/sixthxz/Vetted/releases/latest) and run `Install Vetted.cmd` again. It
+replaces the addon and keeps your settings and BlackList.
 
 Vetted warns you at login when its data is more than two days old.
 

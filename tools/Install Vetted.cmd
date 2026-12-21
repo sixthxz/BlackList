@@ -24,8 +24,10 @@ rem The WoW folder install.ps1 chose, read through PowerShell: the file starts w
 rem that cmd would keep as part of the path.
 for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "(Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Vetted\wow-path.txt') -TotalCount 1).Trim()"`) do set "WOW=%%p"
 echo.
-echo Turning on the hourly update (Mythic+ data and new Vetted versions)...
-call "%WOW%\Interface\AddOns\Vetted\Vetted Updater.cmd" installaddon
+rem Every hour only the Mythic+ data is updated: a new version of Vetted comes from running the
+rem installer of its download again.
+echo Turning on the hourly update of the Mythic+ data...
+call "%WOW%\Interface\AddOns\Vetted\Vetted Updater.cmd" install
 if exist "%TEMP%\VettedSetup" rd /s /q "%TEMP%\VettedSetup"
 echo.
 echo Done. Restart WoW (close it and open it again: a new addon loads only at start) and type /vt.
