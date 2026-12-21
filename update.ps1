@@ -2,7 +2,7 @@
 #   (no switch)  download the newest Mythic+ data (Data\Keys.lua)
 #   -Addon       install the newest addon version from GitHub, then the data
 #   -Auto        what the hourly task runs: the data, plus the addon when you chose "data and
-#                addon" (auto-addon.txt) and WoW is not running
+#                addon" (auto-addon.txt), with WoW open or closed
 # A download is used only when it matches its published SHA-256, looks like a complete data file
 # and is not older than the one you have; otherwise what you have stays. /reload in WoW to load it.
 # Exit codes: 0 done (or already up to date), 1 failed, 3 this folder is not writable.
@@ -126,13 +126,9 @@ if (-not (Writable)) {
     Log "Cannot write to $PSScriptRoot (Windows protects this folder). Right-click Vetted Updater.cmd and choose Run as administrator."
     exit 3
 }
-# New addon versions only while WoW is closed: WoW reads the addon when it starts, and a version
-# that adds a file needs a full restart anyway.
-function WowRunning {
-    $wow = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-    [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($wow, [StringComparison]::OrdinalIgnoreCase) })
-}
-if ($Auto -and (Test-Path (Join-Path $PSScriptRoot 'auto-addon.txt')) -and -not (WowRunning)) { $Addon = $true }
+# New addon versions also while WoW is open: WoW reads the addon's files when it starts and does
+# not keep them open, so the new version loads at the next start.
+if ($Auto -and (Test-Path (Join-Path $PSScriptRoot 'auto-addon.txt'))) { $Addon = $true }
 # A new menu saved as "Vetted Updater.cmd.new" while the old one was open: the hourly task puts it
 # in place, unless the menu is open now.
 function Install-NewMenu {

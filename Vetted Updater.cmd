@@ -51,7 +51,7 @@ if errorlevel 2 (call :install data & pause & goto menu)
 call :install both & pause & goto menu
 
 rem :install data   - the hourly task downloads the Mythic+ data
-rem :install both   - ... and also installs new addon versions (only while WoW is closed)
+rem :install both   - ... and also installs new addon versions (they load at WoW's next start)
 :install
 echo.
 call :ensurewritable || exit /b 1
@@ -77,7 +77,7 @@ echo.
 if /i "%~1"=="both" (
   echo Installed. Every hour, while you are logged in to Windows, the Mythic+ data is updated
   echo in the background, and a new version of Vetted is installed when there is one.
-  echo New versions are only installed while WoW is closed.
+  echo A new version loads the next time you start WoW.
 ) else (
   echo Installed. Every hour, while you are logged in to Windows, the Mythic+ data is
   echo updated in the background. In WoW, /reload or log in to load the newest one.

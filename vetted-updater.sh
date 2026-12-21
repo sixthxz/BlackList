@@ -191,13 +191,6 @@ update_addon() {
     log "Addon updated from $current to $latest. Restart WoW to load it."
 }
 
-# WoW running in Wine: addon files change only while it is closed (it reads them when it starts).
-wow_running() {
-    pgrep -i '^(wow|wow-64|wowt|wowb)\.exe$' >/dev/null 2>&1 && return 0
-    [ "$MAC" = 1 ] || return 1
-    pgrep -if '[\\/](wow|wow-64|wowt|wowb)\.exe([[:space:]]|$)' >/dev/null 2>&1 || pgrep -x 'World of Warcraft' >/dev/null 2>&1
-}
-
 # The text, safe inside the launchd plist (XML).
 xml() {
     local t="$1"
@@ -291,7 +284,7 @@ EOF
     if [ "$1" = both ]; then
         echo 'Installed. Every hour, while you are logged in, the Mythic+ data is updated in the'
         echo 'background, and a new version of Vetted is installed when there is one.'
-        echo 'New versions are only installed while WoW is closed.'
+        echo 'A new version loads the next time you start WoW.'
     else
         echo 'Installed. Every hour, while you are logged in, the Mythic+ data is updated in the'
         echo 'background. In WoW, /reload or log in to load the newest one.'
@@ -313,7 +306,7 @@ uninstall_schedule() {
 auto_run() {
     QUIET=1
     writable || { log "Cannot write to $DIR."; return 3; }
-    if [ -f "$AUTO_ADDON" ] && ! wow_running; then update_addon; fi
+    if [ -f "$AUTO_ADDON" ]; then update_addon; fi
     update_data
 }
 
