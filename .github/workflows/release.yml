@@ -1,5 +1,6 @@
 # Packages a version when a tag like v1.0.0 is pushed: Vetted.zip with the Vetted folder (the
-# addon, its toc named Vetted.toc) and "Install Vetted.cmd" next to it. The tag must match the
+# addon, its toc named Vetted.toc) and "Install Vetted.cmd" next to it, and Vetted-addon.zip with
+# only the Vetted folder, for those who put addons in AddOns by hand. The tag must match the
 # toc's "## Version:"; the players' updater compares them to find new versions.
 name: Release
 
@@ -31,11 +32,11 @@ jobs:
           # The newest Mythic+ data, if it is published already (the installer downloads it anyway).
           gh release download data --pattern Keys.lua --dir pkg/Vetted/Data || true
           cp 'tools/Install Vetted.cmd' pkg/
-          cd pkg && zip -r ../Vetted.zip Vetted 'Install Vetted.cmd'
+          cd pkg && zip -r ../Vetted.zip Vetted 'Install Vetted.cmd' && zip -r ../Vetted-addon.zip Vetted
         env:
           GH_TOKEN: ${{ github.token }}
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Vetted.zip --title "Vetted ${GITHUB_REF_NAME#v}" --generate-notes --latest
+        run: gh release create "$GITHUB_REF_NAME" Vetted.zip Vetted-addon.zip --title "Vetted ${GITHUB_REF_NAME#v}" --generate-notes --latest

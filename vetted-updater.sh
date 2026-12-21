@@ -162,7 +162,7 @@ update_addon() {
         log 'Addon update failed: could not reach GitHub.'; rm -rf "$work"; return 1
     fi
     latest="$(grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' "$json" | head -n 1 | sed 's/.*"v\{0,1\}\([^"]*\)"$/\1/')"
-    url="$(grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\.zip"' "$json" | head -n 1 | sed 's/.*"\(http[^"]*\)"$/\1/')"
+    url="$(grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\.zip"' "$json" | sed 's/.*"\(http[^"]*\)"$/\1/' | awk '/\/Vetted-addon\.zip$/ { print; found = 1; exit } NR == 1 { first = $0 } END { if (!found && first) print first }')"
     if [ -z "$latest" ] || [ -z "$url" ]; then
         log 'Addon update failed: the release has no version or no zip.'; rm -rf "$work"; return 1
     fi

@@ -90,7 +90,7 @@ function Update-Addon {
             if (-not $Auto) { Log "You already have the newest version ($current)." }
             return $true
         }
-        $asset = $release.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
+        $asset = @($release.assets | Where-Object { $_.name -eq 'Vetted-addon.zip' }) + @($release.assets | Where-Object { $_.name -like '*.zip' }) | Select-Object -First 1
         if (-not $asset) { throw "release $latest has no zip" }
         Write-Host "Downloading Vetted $latest..."
         New-Item -ItemType Directory -Path $work | Out-Null

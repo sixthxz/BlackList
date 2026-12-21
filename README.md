@@ -64,9 +64,13 @@ and public channels are never kept.
    `Interface\AddOns` and turns on the hourly update.
 3. Restart WoW and type `/vt`.
 
+**By hand** (any system): download `Vetted-addon.zip` instead, which holds only the `Vetted` folder,
+and put that folder in `Interface\AddOns`. For the hourly update, open `Vetted Updater.cmd` in it
+(Windows) or run `bash vetted-updater.sh` from it (Mac and Linux).
+
 **Mac and Linux** (WoW through CrossOver, Whisky, Wine, Lutris, Bottles or Steam)
 
-1. Put the `Vetted` folder from the zip in `Interface/AddOns` in your WoW folder.
+1. Put the `Vetted` folder from `Vetted-addon.zip` in `Interface/AddOns` in your WoW folder.
 2. In a terminal, from that folder: `bash vetted-updater.sh`, and pick the hourly update.
 
 ## Updates
