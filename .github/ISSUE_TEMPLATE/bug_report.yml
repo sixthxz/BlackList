@@ -1,0 +1,71 @@
+name: Bug report
+description: Something in Vetted doesn't work as it should.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. One problem per report, please; search the open issues first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The steps, as exact as you can. Does it happen every time, or only sometimes?
+      placeholder: |
+        1. Open Premade Groups > Dungeons
+        2. Click Search
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Premade Groups (groups, applicants, List My Key)
+        - Tooltips
+        - Friends list
+        - BlackList
+        - Main window, guide or settings
+        - Installer or updater
+        - Mythic+ data (wrong stars, score or league)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Lua error
+      description: If the game showed an error, paste it whole (BugSack or the game's error window).
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Vetted version
+      description: In the addon list at the character screen, or in Vetted.toc.
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots help a lot, and other addons that touch the same windows (ElvUI, Premade Groups Filter...).

@@ -1,0 +1,19 @@
+name: Idea
+description: Something Vetted could do, or do better.
+title: "[Idea] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What it would help with
+      description: The moment in the game where you missed it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: How you picture it. A sketch or screenshot is welcome.
+    validations:
+      required: true
