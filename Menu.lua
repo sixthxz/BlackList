@@ -28,7 +28,8 @@ local function buildMythic(f)
 
   -- The data's date and the server's average, alone at the foot (List My Key is in Premade
   -- Groups and /vt key; Settings is the gear in the title bar).
-  page.updated = BL.Text(page, 12, C.sub, 'CENTER'); page.updated:SetPoint('BOTTOM', 0, 18)
+  page.updated = BL.Text(page, 12, C.sub, 'CENTER'); page.updated:SetPoint('BOTTOM', 0, 16)
+  page.updated:SetSpacing(3)
   f.pages.mythic = page
 end
 
@@ -350,7 +351,8 @@ function BL:RefreshMenuPage(section)
     local text = updated and ('Data from ' .. date('%b %d, %H:%M', updated)) or ''
     -- The whole server this season (every key): average chests and % in time.
     local sc, st = VettedKeys and VettedKeys.serverChests, VettedKeys and VettedKeys.serverTimed
-    if sc and st then text = ('%s  ·  Server average: +%.1f chests  ·  %d%% timed'):format(text, sc / 10, st) end
+    -- Two short lines, so the foot keeps a margin on both sides.
+    if sc and st then text = ('Server average: +%.1f chests  ·  %d%% timed\n%s'):format(sc / 10, st, text) end
     page.updated:SetText(text)
   elseif section == 'guide' then
     refreshGuide(f.pages.guide)
