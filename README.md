@@ -58,9 +58,9 @@ and public channels are never kept.
 
 **Windows**
 
-1. Download `Vetted.zip` from [Releases](https://github.com/sixthxz/Vetted/releases) and extract it.
-2. Run `Install Vetted.cmd`. It finds your WoW folder (or asks for it), puts Vetted in
-   `Interface\AddOns` and turns on the hourly update.
+1. Download `Vetted.zip` from [Releases](https://github.com/sixthxz/Vetted/releases).
+2. Open it and double-click `Install Vetted.cmd` (extracting first works too). It finds your WoW
+   folder (or asks for it), puts Vetted in `Interface\AddOns` and turns on the hourly update.
 
 **Mac and Linux** (WoW through CrossOver, Whisky, Wine, Lutris, Bottles or Steam)
 
