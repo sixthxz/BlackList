@@ -1,0 +1,41 @@
+# Packages a version when a tag like v1.0.0 is pushed: Vetted.zip with the Vetted folder (the
+# addon, its toc named Vetted.toc) and "Install Vetted.cmd" next to it. The tag must match the
+# toc's "## Version:"; the players' updater compares them to find new versions.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version
+        run: |
+          toc=$(sed -n 's/^## Version: *//p' BlackList.toc | tr -d '\r')
+          test "v$toc" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but the toc says $toc"; exit 1; }
+
+      - name: Build Vetted.zip
+        run: |
+          mkdir -p pkg/Vetted
+          cp *.lua LICENSE README.md update.ps1 install.ps1 update-hidden.vbs 'Vetted Updater.cmd' vetted-updater.sh pkg/Vetted/
+          cp -r Media pkg/Vetted/
+          cp BlackList.toc pkg/Vetted/Vetted.toc
+          mkdir -p pkg/Vetted/Data
+          # The newest Mythic+ data, if it is published already (the installer downloads it anyway).
+          gh release download data --pattern Keys.lua --dir pkg/Vetted/Data || true
+          cp 'tools/Install Vetted.cmd' pkg/
+          cd pkg && zip -r ../Vetted.zip Vetted 'Install Vetted.cmd'
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Vetted.zip --title "Vetted ${GITHUB_REF_NAME#v}" --generate-notes --latest

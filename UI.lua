@@ -215,14 +215,17 @@ local function buildMain()
   local f = CreateFrame('Frame', 'VettedFrame', UIParent)
   f:SetSize(W, LIST_TOP + ROWS * ROW_H + 8)
   f:SetPoint('CENTER', -120, 40)
-  f:SetFrameStrata('DIALOG')
+  f:SetFrameStrata('DIALOG'); f:SetToplevel(true) -- a click brings it in front of Settings and the guide
   panel(f, 14)
   f:Hide()
   tinsert(UISpecialFrames, 'VettedFrame')
 
   local head = bar(f, HEAD_H, 14)
   makeMovable(f, head)
-  local title = text(head, 16, C.text); title:SetPoint('LEFT', 16, 0); title:SetText('Vetted')
+  -- The VT mark before the name, as on the minimap button.
+  local mark = head:CreateTexture(nil, 'ARTWORK')
+  mark:SetTexture('Interface\\AddOns\\' .. ADDON .. '\\Media\\icon64'); mark:SetSize(22, 22); mark:SetPoint('LEFT', 12, 0)
+  local title = text(head, 16, C.text); title:SetPoint('LEFT', mark, 'RIGHT', 8, 0); title:SetText('Vetted')
 
   -- Sections: the BlackList, your own Mythic+ record, and the guide.
   local sections = segmented(head, { 'Mythic+', 'BlackList', 'Guide' }, 80, 26)
@@ -357,11 +360,31 @@ function BL:Refresh()
   if self.settingsFrame and self.settingsFrame:IsShown() and self.RefreshSettings then self:RefreshSettings() end
 end
 
-function BL:Toggle()
-  if not self.frame then return end
+-- A game tooltip used as part of a window (your record, the guide's examples). Tooltips draw in
+-- their own layer, above every window, so it would show through Settings or the guide when they
+-- open on top. It is kept in its window's layer instead, just above it; the game can put a tooltip
+-- back in its layer when it shows, so this is done again every time.
+function BL:EmbedTip(tip, host)
+  local function sink(s)
+    s:SetFrameStrata(host:GetFrameStrata())
+    s:SetFrameLevel(host:GetFrameLevel() + 10)
+  end
+  sink(tip)
+  tip:HookScript('OnShow', sink)
+  hooksecurefunc(tip, 'SetOwner', sink) -- SetOwner can reset it too
+end
+
+-- section: 'mythic', 'blacklist' or 'guide' opens the window there (or closes it if it is already
+-- open there); without one it opens or closes on the section last seen.
+function BL:Toggle(section)
+  local f = self.frame
+  if not f then return end
   -- Opened while it is being drawn unseen after login: just show it.
-  if self.warming then self.warming = nil; self.frame:SetAlpha(1); self:Refresh(); return end
-  if self.frame:IsShown() then self.frame:Hide() else self.frame:Show(); self:Refresh() end
+  local warming = self.warming
+  if warming then self.warming = nil; f:SetAlpha(1) end
+  if f:IsShown() and not warming and (not section or section == self.section) then f:Hide(); return end
+  if section then self.section = section end
+  f:Show(); f:Raise(); self:Refresh()
 end
 
 local buildDurationMenu -- defined below, used by buildDetails
@@ -452,6 +475,9 @@ function BL:ShowDetails(e)
   if not d or not e or not self.db.entries[e.name:lower()] then if d then d:Hide() end; return end
   self.selected = e
   local ctx = e.ctx or {}
+  -- A block that lacks their guild: your guild's roster may know them. The rest fills in when
+  -- they are seen again (target, mouseover, group).
+  if e.ctx and not ctx.guild then ctx.guild = self:GuildFromRoster(e.name) end
   d.avatar:SetPlayer(e.name, e.class)
   d.name:SetText(e.name); d.name:SetTextColor(classColor(e.class))
   if e.status == 'active' then
@@ -486,7 +512,13 @@ function BL:ShowDetails(e)
       if i > 5 then add('and ' .. (#group - 5) .. ' more', C.sub); break end
       local r, g, b = classColor(m.class)
       local hex = ('|cff%02x%02x%02x'):format(r * 255, g * 255, b * 255)
-      add(hex .. m.name .. '|r' .. (m.you and ' (you)' or '') .. (m.role and ('  |cffa3a3ad' .. m.role .. '|r') or ''))
+      -- Name in its class color, then class and role; "left" in red on whoever had already left,
+      -- "offline" or "AFK" in gray on whoever was still in the group but not there.
+      local class = m.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[m.class]
+      local about = class and m.role and (class .. ' · ' .. m.role) or class or m.role
+      local left = ctx.leftGroup and m.name:lower() == e.name:lower()
+      add(hex .. m.name .. '|r' .. (m.you and ' (you)' or '') .. (about and ('  |cffa3a3ad' .. about .. '|r') or '')
+        .. (left and '  |cffff4040left|r' or (m.away and ('  |cff8a8a96' .. m.away .. '|r')) or ''))
     end
     y = y - 6
   end
@@ -591,7 +623,7 @@ end
 
 function BL:RequestAdd(name, unit, source)
   local full = self:FullName(name)
-  if not full then self:Print('Usage: /bl add Name-Realm (or target someone and use /bl add).'); return end
+  if not full then self:Print('Usage: /vt add Name-Realm (or target someone and use /vt add).'); return end
   if self:IsBlocked(full) then self:Print(full .. ' is already on your BlackList.'); return end
   unit = unit or self:FindUnit(full)
   if unit then full = self:UnitFullName(unit) or full end
@@ -606,7 +638,8 @@ function BL:RequestAdd(name, unit, source)
   local ctx = self:CaptureContext(full, unit, source)
   a.ctx = ctx
 
-  if not unit then self:LookupWho(full, ctx) end
+  -- Also for a target whose guild the game had not sent yet (out of range, just left the group).
+  if not unit or not ctx.guild then self:LookupWho(full, ctx) end
   local old = self:Get(full)
   local class = ctx.class or (old and old.class)
   a.avatar:SetPlayer(full, class)
@@ -675,7 +708,7 @@ local function installMenu()
     local label, action
     if BL:IsBlocked(full) then
       label = '|cffff5a5aOn your BlackList|r'
-      action = function() BL.warming = nil; BL.frame:SetAlpha(1); BL.frame:Show(); BL:Refresh(); BL:ShowDetails(BL:Get(full)) end
+      action = function() BL.warming = nil; BL.frame:SetAlpha(1); BL.frame:Show(); BL.frame:Raise(); BL:Refresh(); BL:ShowDetails(BL:Get(full)) end
     else
       label = 'Add to BlackList'
 
@@ -722,8 +755,9 @@ local function buildMinimap()
   if not Minimap then return end
   local b = CreateFrame('Button', 'VettedMinimapButton', Minimap)
   b:SetSize(32, 32); b:SetFrameStrata('MEDIUM'); b:SetFrameLevel(Minimap:GetFrameLevel() + 8)
-  local icon = b:CreateTexture(nil, 'BACKGROUND'); icon:SetTexture('Interface\\Icons\\Spell_Holy_Silence')
-  icon:SetSize(20, 20); icon:SetPoint('TOPLEFT', 7, -6); icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  -- Vetted's own icon: a white V on a crimson disc (tools/make_icon.py).
+  local icon = b:CreateTexture(nil, 'BACKGROUND'); icon:SetTexture('Interface\\AddOns\\' .. ADDON .. '\\Media\\icon64')
+  icon:SetSize(21, 21); icon:SetPoint('TOPLEFT', 6, -5)
   local border = b:CreateTexture(nil, 'OVERLAY'); border:SetTexture('Interface\\Minimap\\MiniMap-TrackingBorder')
   border:SetSize(54, 54); border:SetPoint('TOPLEFT')
   b:SetHighlightTexture('Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight', 'ADD')
@@ -768,7 +802,29 @@ end
 
 -- Draw the main window once, almost transparent, then hide it again. Opening it meanwhile
 -- (Toggle) just keeps it.
+-- Every texture of ours shown outside this window too (stars on the friends list and in Premade
+-- Groups, class rings, league effects): drawn once, unseen, so they are already loaded when those
+-- lists first open instead of popping in a moment after Blizzard's rows.
+local WARM = { 'star64', 'glow64', 'shine32', 'softline128', 'spark8x32', 'fireflip256', 'circle64', 'diamond32' }
+local function warmTextures()
+  local w = CreateFrame('Frame', nil, UIParent)
+  w:SetSize(1, 1); w:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', 0, 0); w:SetAlpha(0.01)
+  for _, name in ipairs(WARM) do
+    local t = w:CreateTexture(nil, 'ARTWORK'); t:SetTexture(MEDIA .. name); t:SetAllPoints()
+  end
+  for _, path in ipairs({ 'Interface\\TargetingFrame\\UI-Classes-Circles', 'Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES' }) do
+    local t = w:CreateTexture(nil, 'ARTWORK'); t:SetTexture(path); t:SetAllPoints()
+  end
+  -- The stars as the lists draw them: a texture inside text, at their sizes.
+  if BL.StarsText then
+    local fs = w:CreateFontString(nil, 'ARTWORK', 'GameFontHighlightSmall')
+    fs:SetPoint('BOTTOMLEFT'); fs:SetText(BL:StarsText(3.5, 14) .. BL:StarsText(3.5, 15) .. BL:StarsText(3.5, 16))
+  end
+  C_Timer.After(0.5, function() w:Hide() end)
+end
+
 function BL:Prewarm()
+  warmTextures()
   local f = self.frame
   if not f or f:IsShown() or InCombatLockdown() then return end
   self.warming = true

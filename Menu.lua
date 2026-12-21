@@ -1,4 +1,4 @@
-local _, BL = ...
+local ADDON, BL = ...
 
 -- The Mythic+ and Guide sections of the main window. The BlackList section is built in UI.lua.
 
@@ -20,6 +20,7 @@ local function buildMythic(f)
   -- Your record, drawn by the same code as the hover, in a tooltip without its border.
   local tip = CreateFrame('GameTooltip', 'VettedMyKeysTip', page, 'GameTooltipTemplate')
   if tip.SetBackdrop then tip:SetBackdrop(nil) end
+  BL:EmbedTip(tip, page)
   page.tip = tip
 
   page.none = wrapText(page, 13, C.sub)
@@ -71,17 +72,50 @@ end
 
 -- A group finder row: name (with its league's effect) and stars on top; dungeon, key level and
 -- league below.
-local function groupRow(parent, y, league, stars, dungeon, level)
+-- members: { role, class } at the right end, as in Premade Groups: class icons (tanks, healers,
+-- then damage), and the roles still missing faded in the empty slots.
+local CLASS_CIRCLES = 'Interface\\TargetingFrame\\UI-Classes-Circles'
+local ROLE_ICONS = 'Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES'
+local ROLE_COORDS = {
+  TANK = { 0, 19/64, 22/64, 41/64 }, HEALER = { 20/64, 39/64, 1/64, 20/64 }, DAMAGER = { 20/64, 39/64, 22/64, 41/64 },
+}
+local function slotsOf(members)
+  local slots, count = {}, { TANK = 0, HEALER = 0, DAMAGER = 0 }
+  for _, m in ipairs(members) do slots[#slots + 1] = { class = m[2] }; count[m[1]] = count[m[1]] + 1 end
+  for _, role in ipairs({ 'TANK', 'HEALER', 'DAMAGER' }) do
+    for _ = count[role] + 1, (role == 'DAMAGER' and 3 or 1) do slots[#slots + 1] = { need = role } end
+  end
+  return slots
+end
+local function groupRow(parent, y, league, stars, dungeon, level, members)
   local W = parent:GetWidth()
   local r = CreateFrame('Frame', nil, parent)
   r:SetSize(W - 60, 40); r:SetPoint('TOPLEFT', 30, y)
   local bg = r:CreateTexture(nil, 'BACKGROUND'); bg:SetAllPoints(); bg:SetColorTexture(1, 1, 1, 0.04)
+  local right = -10
+  if members and CLASS_ICON_TCOORDS then
+    local slots = slotsOf(members)
+    for i = 5, 1, -1 do
+      local slot = slots[i] or {}
+      local icon = r:CreateTexture(nil, 'ARTWORK'); icon:SetSize(18, 18)
+      icon:SetPoint('RIGHT', right - (5 - i) * 20, 0)
+      if slot.class and CLASS_ICON_TCOORDS[slot.class] then
+        icon:SetTexture(CLASS_CIRCLES); icon:SetTexCoord(unpack(CLASS_ICON_TCOORDS[slot.class]))
+      elseif slot.need then
+        icon:SetTexture(ROLE_ICONS); icon:SetTexCoord(unpack(ROLE_COORDS[slot.need]))
+        icon:SetDesaturated(true); icon:SetAlpha(0.55)
+      elseif not (icon.SetAtlas and pcall(icon.SetAtlas, icon, 'groupfinder-icon-emptyslot')) then
+        icon:Hide()
+      end
+    end
+    right = right - 5 * 20 - 8
+  end
   local name = r:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); name:SetPoint('TOPLEFT', 10, -5); name:SetText(me())
-  local st = r:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight'); st:SetPoint('TOPRIGHT', -10, -5)
+  local st = r:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight'); st:SetPoint('TOPRIGHT', right, -5)
   st:SetText(BL:StarsText(stars, 14))
   local line = r:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall'); line:SetPoint('BOTTOMLEFT', 10, 5)
-  line:SetText(('|cffb0b0b8%s|r  |cffffffff+%d|r'):format(dungeon, level))
-  local lg = r:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight'); lg:SetPoint('BOTTOMRIGHT', -10, 4)
+  line:SetText(('|cffd9d9d9%s|r  |cffffffff+%d|r'):format(dungeon, level))
+  local lg = r:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight'); lg:SetPoint('BOTTOMRIGHT', right, 4)
   lg:SetText(leagueText(league))
   r.name = name; r.league = league
   parent.rows = parent.rows or {}; parent.rows[#parent.rows + 1] = r
@@ -125,14 +159,15 @@ local tips = 0
 DRAW.hover = function(area)
   tips = tips + 1
   local tip = CreateFrame('GameTooltip', 'VettedGuideTip' .. tips, area, 'GameTooltipTemplate')
+  BL:EmbedTip(tip, area)
   area.tip = tip
 end
 
 DRAW.groups = function(area)
-  groupRow(area, -178, 1, 4.6, 'CoS', 18)
-  groupRow(area, -222, 2, 4.0, 'HoV', 15)
-  groupRow(area, -266, 3, 3.4, 'NL', 12)
-  groupRow(area, -310, 5, 2.8, 'MoS', 8)
+  groupRow(area, -178, 1, 4.6, 'CoS', 18, { { 'TANK', 'PALADIN' }, { 'HEALER', 'PRIEST' }, { 'DAMAGER', 'WARLOCK' }, { 'DAMAGER', 'MAGE' } })
+  groupRow(area, -222, 2, 4.0, 'HoV', 15, { { 'DAMAGER', 'DEMONHUNTER' }, { 'DAMAGER', 'ROGUE' }, { 'DAMAGER', 'HUNTER' } })
+  groupRow(area, -266, 3, 3.4, 'NL', 12, { { 'TANK', 'DEATHKNIGHT' }, { 'DAMAGER', 'WARRIOR' } })
+  groupRow(area, -310, 5, 2.8, 'MoS', 8, { { 'HEALER', 'DRUID' } })
 end
 
 DRAW.listkey = function(area)
@@ -168,7 +203,7 @@ DRAW.blacklist = function(area)
     'When the time is up they move to |cffffffffExpired|r by themselves.',
     '|cffffffffRelease|r takes them off early, from their entry.',
     'Expired entries are deleted after ' .. (BL.settings.expiredKeepDays or 90) .. ' days (Settings).',
-    'Vetted keeps their last messages, so you remember why.',
+    'Vetted keeps what they said in the last half hour, so you remember why.',
   }
   local y = -256
   for _, l in ipairs(lines) do
@@ -200,9 +235,9 @@ local GUIDE = {
   { 'stars', 'Stars: Performance',
     'Stars rate your last 40 keys: your chests against what the server usually gets in the same dungeon at the same level.' },
   { 'hover', 'Hover a player',
-    'Hover anyone in the group finder to see their stars, how often they time keys, their league and score, and their best key in that dungeon.' },
+    'Hover anyone in the group finder or on your friends list to see their stars, how often they time keys, their league and score, and their best key in that dungeon.' },
   { 'groups', 'The group list',
-    'Each group shows its leader with their stars, and under it the dungeon, the key level read from the title, and the leader\'s league.' },
+    'Each group shows its leader with their stars, the dungeon and key level from the title, the leader\'s league, the class of each member, and in gray the roles it still needs.' },
   { 'listkey', 'List My Key',
     'First in Premade Groups. Click it to list your keystone; in a group, pick anyone\'s key. It asks for the item level that fits the key.' },
   { 'blacklist', 'Your BlackList',
@@ -250,7 +285,9 @@ local function buildGuideWindow()
   w:SetMovable(true); w:SetClampedToScreen(true); w:EnableMouse(true); w:RegisterForDrag('LeftButton')
   w:SetScript('OnDragStart', w.StartMoving); w:SetScript('OnDragStop', w.StopMovingOrSizing)
   local head = BL.Bar(w, HEAD_H, 14)
-  local title = BL.Text(head, 16); title:SetPoint('LEFT', 16, 0); title:SetText('Vetted · Guide')
+  local mark = head:CreateTexture(nil, 'ARTWORK')
+  mark:SetTexture('Interface\\AddOns\\' .. ADDON .. '\\Media\\icon64'); mark:SetSize(22, 22); mark:SetPoint('LEFT', 12, 0)
+  local title = BL.Text(head, 16); title:SetPoint('LEFT', mark, 'RIGHT', 8, 0); title:SetText('Vetted · Guide')
   local close = BL.CloseButton(head, function() w:Hide() end); close:SetPoint('RIGHT', -12, 0)
   w.page = buildGuide(w, function() w:Hide() end)
   BL.guideWindow = w

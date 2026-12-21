@@ -1,7 +1,8 @@
 ## Interface: 70300
 ## Title: Vetted
-## Notes: cya loser, wouldn't wanna be ya.
+## Notes: Mythic+ group finder companion.
 ## Author: sixthxz
+## X-Discord: web.whatsapp.com
 ## Version: 1.0.0
 ## SavedVariables: VettedDB, BlackListDB
 Core.lua

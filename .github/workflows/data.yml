@@ -1,0 +1,67 @@
+# Builds the Mythic+ data (Data/Keys.lua) from the Tauri API and publishes it in the "data"
+# release, where the players' updater downloads it every hour.
+#
+# Started every hour from cron-job.org through the GitHub API (workflow_dispatch): on time, and it
+# never goes to sleep the way a scheduled workflow does after 60 days without commits. The schedule
+# below is only a backup, every 6 hours, in case cron-job.org stops.
+#
+# Repository secrets: TAURI_API_BASEURL, TAURI_API_KEY, TAURI_API_SECRET.
+name: Mythic+ data
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */6 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mythic-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download the leaderboard
+        env:
+          TAURI_API_BASEURL: ${{ secrets.TAURI_API_BASEURL }}
+          TAURI_API_KEY: ${{ secrets.TAURI_API_KEY }}
+          TAURI_API_SECRET: ${{ secrets.TAURI_API_SECRET }}
+        run: python tools/fetch_leaderboard.py lb
+
+      - name: Build Keys.lua
+        run: |
+          mkdir -p out
+          python tools/build_keys.py lb out/Keys.lua
+
+      # A broken file must never reach players: the updater checks this too, but stop it here.
+      - name: Check it
+        run: |
+          size=$(stat -c %s out/Keys.lua)
+          echo "Keys.lua: $size bytes"
+          test "$size" -gt 500000
+          grep -q '^VettedKeys={updated=' out/Keys.lua
+          tail -c 4 out/Keys.lua | grep -q '}}'
+
+      - name: Hash
+        run: cd out && sha256sum Keys.lua > Keys.lua.sha256 && cat Keys.lua.sha256
+
+      # A pre-release, so it is never the "latest" release (that one is the addon's newest version).
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view data >/dev/null 2>&1; then
+            gh release create data --prerelease --title 'Mythic+ data' \
+              --notes 'Updated every hour by the Mythic+ data workflow. The Vetted updater downloads Keys.lua from here.'
+          fi
+          gh release upload data out/Keys.lua out/Keys.lua.sha256 --clobber

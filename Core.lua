@@ -17,11 +17,15 @@ local DEFAULTS = {
   minimap = true,
   minimapAngle = 200,
   expiredKeepDays = 90,
-  ignoreGlobal = false,
   keysLFG = true,
   keysWorld = false,
+  keysFriends = true,
   keysTipFx = true, -- league effects on the league line of tooltips
+  keysNameFx = true, -- league effects on names in Premade Groups
+  whisperKeys = true, -- keys whispered to you are offered in List My Key
+  staleWarn = true, -- warn at login when the Mythic+ data is old
   keysFull = false, -- tooltips: compact summary (Shift for everything) or every detail
+  lfgClassIcons = true, -- Premade Groups: the members' class icons in place of their role icons
   lfgMythic = true, -- dungeon groups shown in Premade Groups, by difficulty (Mythic+ always)
   lfgHeroic = true,
   lfgNormal = true,
@@ -162,6 +166,51 @@ local function roleName(role)
 end
 BL.RoleName = roleName
 
+-- Your guild, when they are on your guild's roster (the game may give no guild for a unit that
+-- is far away or just left the group).
+-- The roster's names are read once and kept for 5 minutes, so asking often costs one lookup.
+local guildNames = { at = 0, count = -1, set = {} }
+function BL:GuildFromRoster(full)
+  if not full or not IsInGuild() or not GetGuildRosterInfo then return nil end
+  local count = GetNumGuildMembers() or 0
+  if count ~= guildNames.count or time() - guildNames.at > 300 then
+    wipe(guildNames.set)
+    for i = 1, count do
+      local n = GetGuildRosterInfo(i)
+      local key = n and self:FullName(n)
+      if key then guildNames.set[key:lower()] = true end
+    end
+    guildNames.at, guildNames.count = time(), count
+  end
+  if guildNames.set[full:lower()] then return (GetGuildInfo('player')) end
+end
+
+-- The group as it is now: { name, class, role, you }.
+function BL:GroupSnapshot()
+  local group = {}
+  for _, u in ipairs(self:GroupUnits()) do
+    local n = self:UnitFullName(u)
+    if n then
+      local _, c = UnitClass(u)
+      local away = (not UnitIsConnected(u) and 'offline') or (UnitIsAFK(u) and 'AFK') or nil
+      group[#group + 1] = { name = n, class = c, role = roleName(UnitGroupRolesAssigned(u)), you = (u == 'player') or nil, away = away }
+    end
+  end
+  return group
+end
+
+-- Recent groupmates, for half an hour after they leave: blocking someone who just left the group
+-- still keeps the group and their role. Names and roles only, forgotten like messages.
+BL.mates = {}
+local MATES_TTL = 30 * 60
+function BL:RememberGroup()
+  if not IsInGroup() then return end
+  local group, now = self:GroupSnapshot(), time()
+  for _, m in ipairs(group) do
+    if not m.you then self.mates[m.name:lower()] = { t = now, role = m.role, class = m.class, group = group } end
+  end
+end
+
 function BL:CaptureContext(full, unit, source)
   local ctx = { time = time() }
   ctx.zone = GetRealZoneText and GetRealZoneText() or GetZoneText()
@@ -184,11 +233,8 @@ function BL:CaptureContext(full, unit, source)
   ctx.method = source or (unit and 'target' or 'name')
 
   ctx.inPerson = unit and true or false
-  if not unit then
-
-    local l = full and self.recent[full:lower()]
-    ctx.chatChannel = l and l[#l] and l[#l].ch
-  end
+  local said = full and self.recent[full:lower()]
+  ctx.chatChannel = said and said[#said] and said[#said].ch
   ctx.character = UnitName('player')
   ctx.characterClass = select(2, UnitClass('player'))
   local spec = GetSpecialization and GetSpecialization()
@@ -201,7 +247,8 @@ function BL:CaptureContext(full, unit, source)
     local className, classToken = UnitClass(unit)
     ctx.className, ctx.class = className, classToken
     ctx.race = UnitRace(unit)
-    ctx.level = UnitLevel(unit)
+    local level = UnitLevel(unit)
+    ctx.level = level and level > 0 and level or nil
     ctx.guild = GetGuildInfo(unit)
     ctx.role = roleName(UnitGroupRolesAssigned(unit))
   end
@@ -213,18 +260,23 @@ function BL:CaptureContext(full, unit, source)
       if classToken and classToken ~= '' then ctx.className, ctx.class, ctx.race = className, classToken, race end
     end
   end
+  ctx.guild = ctx.guild or self:GuildFromRoster(full)
   -- The group is kept only when the blocked player is in it: other groupmates had nothing to do with it.
   if IsInGroup() and full then
-    local group, key, with = {}, full:lower(), false
-    for _, u in ipairs(self:GroupUnits()) do
-      local n = self:UnitFullName(u)
-      if n then
-        local _, c = UnitClass(u)
-        group[#group + 1] = { name = n, class = c, role = roleName(UnitGroupRolesAssigned(u)), you = (u == 'player') or nil }
-        if n:lower() == key then with = true end
-      end
+    local group, key = self:GroupSnapshot(), full:lower()
+    for _, m in ipairs(group) do
+      if m.name:lower() == key then ctx.group = group; break end
     end
-    if with then ctx.group = group end
+  end
+  -- They just left the group: the group as it was with them, and their role in it.
+  local mate = full and self.mates[full:lower()]
+  if mate and time() - mate.t < MATES_TTL then
+    if not ctx.group then ctx.group, ctx.leftGroup = mate.group, true end
+    ctx.role = ctx.role or mate.role
+    if not ctx.class and mate.class then
+      ctx.class = mate.class
+      ctx.className = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[mate.class] or ctx.className
+    end
   end
   return ctx
 end
@@ -275,7 +327,6 @@ function BL:DetailRows(ctx, e)
       { 'Level', ctx.level and ctx.level > 0 and level or unseen }, { 'Guild', ctx.guild or unseen },
     }
   end
-  local group = self:SharedGroup(ctx, e and e.name)
   return {
     { 'Date', date_ }, { 'Zone', ctx.instance or ctx.zone or '-' },
     { 'Instance', ctx.keyLevel and ('Mythic+ level ' .. ctx.keyLevel) or (ctx.instance and ctx.difficulty) or 'Open world' },
@@ -283,7 +334,6 @@ function BL:DetailRows(ctx, e)
     { 'Class', className and (className .. (ctx.role and (' · ' .. ctx.role) or '')) or '-' },
     { 'Race / level', ctx.race and (ctx.race .. ' · ' .. level) or '-' },
     { 'Guild', ctx.guild or '-' },
-    { 'Group', group and ('in your group (' .. #group .. ' players)') or 'not in your group' },
   }
 end
 
@@ -303,6 +353,19 @@ function BL:DateText(t, withTime)
 end
 
 BL.recent, BL.recentCount = {}, 0
+-- Privacy: what people write is only kept as proof if you block them soon after. Messages older
+-- than this are forgotten, and nothing of it reaches disk unless it is copied into a block.
+local RECENT_TTL = 30 * 60
+local function forgetOld()
+  local cutoff = time() - RECENT_TTL
+  for k, l in pairs(BL.recent) do
+    while l[1] and l[1].t < cutoff do table.remove(l, 1) end
+    if not l[1] then BL.recent[k] = nil; BL.recentCount = BL.recentCount - 1 end
+  end
+  for k, m in pairs(BL.mates) do
+    if m.t < cutoff then BL.mates[k] = nil end
+  end
+end
 local CHANNEL_LABEL = {
   CHAT_MSG_WHISPER = 'Whisper', CHAT_MSG_SAY = 'Say', CHAT_MSG_YELL = 'Yell',
   CHAT_MSG_PARTY = 'Party', CHAT_MSG_PARTY_LEADER = 'Party', CHAT_MSG_RAID = 'Raid',
@@ -312,6 +375,40 @@ local CHANNEL_LABEL = {
   CHAT_MSG_CHANNEL = 'Channel',
 }
 BL.CHANNEL_LABEL = CHANNEL_LABEL
+-- What is kept as their last messages: what they say to you or to the group, and the system lines
+-- about them (left the group, joined, new leader). Guild, officer, yell, emotes and global
+-- channels only tell who they are (class, race): guild chat filled the log with other people's talk.
+local KEPT = { Whisper = true, Say = true, Party = true, Raid = true, ['Raid Warning'] = true, Instance = true, System = true }
+
+-- System lines that name a player: the game's own strings, turned into patterns.
+local SYSTEM_STRINGS = {
+  'ERR_LEFT_GROUP_S', 'ERR_RAID_MEMBER_REMOVED_S', 'ERR_JOINED_GROUP_S', 'ERR_RAID_MEMBER_ADDED_S',
+  'ERR_INSTANCE_GROUP_ADDED_S', 'ERR_INSTANCE_GROUP_REMOVED_S', 'ERR_NEW_LEADER_S', 'ERR_DECLINE_GROUP_S',
+}
+local systemPatterns
+local function patternOf(s)
+  s = s:gsub('([%(%)%.%[%]%*%+%-%?%^%$])', '%%%1')
+  s = s:gsub('%%%d%%%$s', '(.+)'):gsub('%%s', '(.+)')
+  return '^' .. s .. '$'
+end
+function BL:RecordSystem(msg)
+  if type(msg) ~= 'string' then return end
+  if not systemPatterns then
+    systemPatterns = {}
+    for _, g in ipairs(SYSTEM_STRINGS) do
+      local s = _G[g]
+      if type(s) == 'string' and s:find('%%%d*%$?s') then systemPatterns[#systemPatterns + 1] = patternOf(s) end
+    end
+  end
+  for _, p in ipairs(systemPatterns) do
+    local who = msg:match(p)
+    if who then
+      who = who:gsub('|H.-|h%[?(.-)%]?|h', '%1'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+      self:RecordMessage('CHAT_MSG_SYSTEM', msg, who)
+      return
+    end
+  end
+end
 
 function BL:RecordMessage(event, msg, sender, channelBase, guid)
   if not self.db then return end
@@ -320,22 +417,24 @@ function BL:RecordMessage(event, msg, sender, channelBase, guid)
     self:Print(('debug: %s from "%s" -> key "%s" (%s)'):format(event, tostring(sender), tostring(key), tostring(channelBase)))
   end
   if not key or self:IsBlocked(sender) or key == (self:MyFullName() or ''):lower() then return end
+  local label = event == 'CHAT_MSG_SYSTEM' and 'System' or CHANNEL_LABEL[event]
+  local keep = KEPT[label]
+  -- Say only counts in a dungeon or raid, or from someone in your group: idle in a city, everyone
+  -- talking around you would be kept.
+  if keep and label == 'Say' and not IsInInstance() and not (UnitInParty(sender) or UnitInRaid(sender)) then keep = false end
   local list = self.recent[key]
+  if not keep then
+    -- Not kept: only who they are (class, race), for someone already being followed.
+    if list and type(guid) == 'string' and guid ~= '' then list.guid = guid end
+    return
+  end
   if not list then
 
-    if self.recentCount >= 400 then
-      local cutoff = time() - 3600
-      for k, l in pairs(self.recent) do
-        if (l.last or 0) < cutoff then self.recent[k] = nil; self.recentCount = self.recentCount - 1 end
-      end
-    end
+    if not self.forgetTicker then self.forgetTicker = C_Timer.NewTicker(60, forgetOld) end
     list = {}; self.recent[key] = list; self.recentCount = self.recentCount + 1
   end
-  -- Keep who they are (class, race) even when global-channel messages themselves are not kept.
+  -- Who they are (class, race), for the block's details.
   if type(guid) == 'string' and guid ~= '' then list.guid = guid end
-  if event == 'CHAT_MSG_CHANNEL' and self.settings.ignoreGlobal then return end
-  local label = CHANNEL_LABEL[event] or 'Chat'
-  if event == 'CHAT_MSG_CHANNEL' and channelBase and channelBase ~= '' then label = channelBase end
   local h, m = GetGameTime()
   list[#list + 1] = { t = time(), st = ('%02d:%02d'):format(h, m), ch = label, msg = msg }
   if #list > self.MESSAGES_KEPT then table.remove(list, 1) end
@@ -376,7 +475,7 @@ function BL:Add(full, unit, days, source, ctx)
   self.db.entries[key] = e
   if self.whoPending and self.whoPending.ctx == ctx then
     self.whoPending.e = e
-  elseif not unit and (not ctx.level or not ctx.guild) then
+  elseif not ctx.level or not ctx.guild then
     self:LookupWho(full, ctx, e)
   end
   self:Print(('%s blocked (%s).'):format(full, self:DurationText(days)))
@@ -458,17 +557,26 @@ end
 function BL:FillFromUnit(unit)
   local full = self:UnitFullName(unit)
   local e = full and self:Get(full)
-  if not e or (e.ctx and e.ctx.seen) then return end
+  if not e then return end
+  local ctx = e.ctx or {}
+  e.ctx = ctx
+  -- Only what is still missing, so seeing them again (target, mouseover, group) completes a block
+  -- made with little information without touching anything else.
+  if ctx.seen and ctx.class and ctx.race and ctx.level and ctx.guild then return end
   local className, classToken = UnitClass(unit)
+  local level = UnitLevel(unit)
+  local before = (ctx.class or '') .. (ctx.race or '') .. tostring(ctx.level) .. (ctx.guild or '')
   e.class = e.class or classToken
-  e.ctx = e.ctx or {}
-  e.ctx.className = e.ctx.className or className
-  e.ctx.class = e.ctx.class or classToken
-  e.ctx.race = e.ctx.race or UnitRace(unit)
-  e.ctx.level = e.ctx.level or UnitLevel(unit)
-  e.ctx.guild = e.ctx.guild or GetGuildInfo(unit)
-  e.ctx.seen = true
-  self:Changed()
+  ctx.className = ctx.className or className
+  ctx.class = ctx.class or classToken
+  ctx.race = ctx.race or UnitRace(unit)
+  ctx.level = ctx.level or (level and level > 0 and level or nil)
+  ctx.guild = ctx.guild or GetGuildInfo(unit) or self:GuildFromRoster(full)
+  ctx.seen = true
+  if before ~= (ctx.class or '') .. (ctx.race or '') .. tostring(ctx.level) .. (ctx.guild or '') then
+    self:Changed()
+    if self.selected == e and self.details and self.details:IsShown() then self:ShowDetails(e) end
+  end
 end
 
 function BL:LookupWho(full, ctx, e)
@@ -506,6 +614,7 @@ function BL:OnWho()
       if p.e then p.e.class = p.e.class or ctx.class end
       self:Changed()
       if self.RefreshAddDetails then self:RefreshAddDetails(ctx) end
+      if p.e and self.selected == p.e and self.details and self.details:IsShown() then self:ShowDetails(p.e) end
       break
     end
   end
@@ -532,15 +641,35 @@ boot:SetScript('OnEvent', function(self, event, arg1)
   end
 end)
 
--- /bl and /blacklist stay from when the addon was BlackList.
-SLASH_VETTED1, SLASH_VETTED2, SLASH_VETTED3, SLASH_VETTED4 = '/vetted', '/vt', '/bl', '/blacklist'
-SlashCmdList.VETTED = function(input)
+local HELP = {
+  { '/vt', 'open or close Vetted' },
+  { '/vt bl', 'open your BlackList' },
+  { '/vt add [name]', 'add someone to your BlackList (your target without a name)' },
+  { '/vt remove <name>', 'take someone off your BlackList' },
+  { '/vt key', 'list your keystone in the group finder' },
+  { '/vt guide', 'open the guide' },
+  { '/vt config', 'open the settings' },
+}
+
+local function help()
+  BL:Print('commands:')
+  for _, h in ipairs(HELP) do print(('   |cffffd100%s|r  %s'):format(h[1], h[2])) end
+end
+
+-- Every command goes under /vt (or /vetted): other addons may use /bl or /blacklist.
+-- (debug, seen and titles are tools for development, left out of the help.)
+local function command(input)
   input = (input or ''):gsub('^%s+', ''):gsub('%s+$', '')
   local cmd, rest = input:match('^(%S+)%s*(.*)$')
   cmd = cmd and cmd:lower()
-  if cmd == 'add' then
+  if cmd == 'help' or cmd == '?' then
+    help()
+  elseif cmd == 'bl' or cmd == 'blacklist' then
+    BL:Toggle('blacklist')
+  elseif cmd == 'add' then
     if rest ~= '' then BL:RequestAdd(rest) else BL:RequestAdd(BL:UnitFullName('target'), 'target') end
-  elseif cmd == 'remove' and rest ~= '' then
+  elseif cmd == 'remove' then
+    if rest == '' then BL:Print('Usage: /vt remove <name>'); return end
     local e = BL:Get(rest)
     if e then BL:Release(e); BL:Print(e.name .. ' released.') else BL:Print('Not on your BlackList: ' .. rest) end
   elseif cmd == 'debug' then
@@ -562,7 +691,13 @@ SlashCmdList.VETTED = function(input)
     BL:LaunchGuide()
   elseif cmd == 'config' or cmd == 'settings' then
     BL:ToggleSettings()
+  elseif cmd then
+    BL:Print('Unknown command: ' .. cmd)
+    help()
   else
     BL:Toggle()
   end
 end
+
+SLASH_VETTED1, SLASH_VETTED2 = '/vt', '/vetted'
+SlashCmdList.VETTED = command

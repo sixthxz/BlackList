@@ -454,11 +454,37 @@ local function newFx(row)
     fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetDuration(life); fade:SetStartDelay(delay)
     local shrink = g:CreateAnimation('Scale')
     shrink:SetScale(0.3, 0.3); shrink:SetOrigin('CENTER', 0, 0); shrink:SetDuration(life); shrink:SetStartDelay(delay)
-    e.anim, e.x = g, ((i * 0.618) % 1)  -- spread along the name
+    e.anim, e.x, e.period = g, ((i * 0.618) % 1), delay + life  -- spread along the name
     fx.embers[i] = e
   end
+  fx.token = 0
   row.blFx = fx
   return fx
+end
+
+-- Animations in step with the clock. An animation group can't start halfway, so a hovered tooltip
+-- would always show the shine from its start. Instead each one waits, hidden, until the clock
+-- reaches the start of its cycle (shifted by the name's own seed, so rows differ), then plays: it
+-- looks as if it had been running all along. fx.token changes when the effect stops, which
+-- cancels a wait still pending.
+local function nameSeed(text)
+  local n = 0
+  for i = 1, #(text or '') do n = (n * 31 + text:byte(i)) % 100003 end
+  return n / 100003 * 60
+end
+
+local function phasePlay(fx, tex, group, period, seed, alphaOn)
+  if group:IsPlaying() or tex.blWait == fx.token then return end
+  local token = fx.token
+  tex.blWait = token
+  tex:SetAlpha(0)
+  C_Timer.After(period - (GetTime() + seed) % period, function()
+    if tex.blWait ~= token then return end
+    tex.blWait = nil
+    if fx.token ~= token then return end
+    tex:SetAlpha(alphaOn)
+    group:Play()
+  end)
 end
 
 -- Flicker: two sines at unrelated rates, between lo and hi (no table, no noise texture).
@@ -481,8 +507,7 @@ end
 
 local function forgeTick(fx, dt)
   local f = fx.forge
-  local t = f.t + dt
-  f.t = t
+  local t = GetTime() + f.seed
   local w = fx:GetWidth()
   -- Fire: each strip shows its own cell of the 4x4 atlas, 14 cells a second.
   for _, s in ipairs(f.fire) do
@@ -533,7 +558,7 @@ end
 -- The forge's own pieces, made the first time a row shows a top 200 name.
 local function forgeParts(fx)
   if fx.forge then return fx.forge end
-  local f = { t = math.random() * 4, acc = 0, burst = 0, fire = {}, sparks = {}, shines = {} }
+  local f = { seed = 0, acc = 0, burst = 0, fire = {}, sparks = {}, shines = {} }
   for i, s in ipairs(FORGE_FIRE) do
     local tex = fx:CreateTexture(nil, 'BORDER')
     tex:SetTexture(FIREFLIP); tex:SetBlendMode('ADD'); tex:SetVertexColor(1, 0.48, 0.09, 0.9)
@@ -568,6 +593,7 @@ end
 local function stopForge(fx)
   local f = fx.forge
   if not f then return end
+  fx.token = fx.token + 1
   fx:SetScript('OnUpdate', nil)
   for _, s in ipairs(f.fire) do s.tex:Hide() end
   f.molten:Hide()
@@ -575,8 +601,12 @@ local function stopForge(fx)
   for _, p in ipairs(f.sparks) do p.alive = false; p.tex:Hide() end
 end
 
-local function startForge(fx, w, h)
+local function startForge(fx, w, h, seed)
   local f = forgeParts(fx)
+  if f.seed ~= seed or fx:GetScript('OnUpdate') == nil then
+    f.seed = seed
+    f.burst = math.floor((GetTime() + seed - 0.4) / 4) -- no burst just for showing up
+  end
   for _, s in ipairs(f.fire) do
     s.tex:ClearAllPoints(); s.tex:SetPoint('BOTTOM', fx, 'BOTTOMLEFT', w * s.at, -3)
     s.tex:SetSize(w * 0.46, 10); s.tex:Show()
@@ -589,13 +619,14 @@ local function startForge(fx, w, h)
     s.tex:ClearAllPoints(); s.tex:SetPoint('CENTER', fx, 'LEFT', 2, 1)
     s.move:SetOffset(w - 4, 0)
     s.tex:Show()
-    if not s.anim:IsPlaying() then s.anim:Play() end
+    phasePlay(fx, s.tex, s.anim, 4, seed, 0) -- its Alpha animations show it
   end
   fx:SetScript('OnUpdate', forgeTick)
 end
 
 local function stopFx(fx)
   if not fx then return end
+  fx.token = fx.token + 1
   fx.glowAnim:Stop(); fx.lineAnim:Stop(); fx.shineAnim:Stop()
   for _, e in ipairs(fx.embers) do e.anim:Stop() end
   stopForge(fx)
@@ -608,7 +639,7 @@ local applyFx
 local function setFx(row, nameText, name)
   local r = name and nameText and BL:Keys(name)
   local rank = r and r.stars and rankOf(r)
-  if not BL.settings.keysLFG then stopFx(row.blFx); return end
+  if not BL.settings.keysLFG or not BL.settings.keysNameFx then stopFx(row.blFx); return end
   applyFx(row, nameText, rank)
 end
 
@@ -645,6 +676,7 @@ applyFx = function(row, nameText, rank)
   w = math.max(w, 20)
   local h = math.max(nameText:GetStringHeight() or 12, 10)
   fx:ClearAllPoints(); fx:SetPoint('LEFT', nameText, 'LEFT', 0, 0); fx:SetSize(w, h)
+  local seed = nameSeed(nameText:GetText())
 
   if fx.level ~= level then
     -- The glow only breathes, slowly, at every level: it marks the name, it says nothing by its
@@ -652,6 +684,9 @@ applyFx = function(row, nameText, rank)
     fx.glowAnim:Stop()
     fx.glow:SetAlpha(1)
     if fx.level == 4 then stopForge(fx) end
+    fx.token = fx.token + 1
+    fx.shineAnim:Stop()
+    for _, e in ipairs(fx.embers) do e.anim:Stop() end
     fx.pulse:SetDuration(level == 3 and 1 or 1.4)
     fx.pulse:SetFromAlpha(level == 3 and 0.6 or 0.35)
     fx.level = level
@@ -662,7 +697,7 @@ applyFx = function(row, nameText, rank)
     fx.lineAnim:Stop(); fx.line:Hide()
     fx.shineAnim:Stop(); fx.shine:Hide()
     for _, e in ipairs(fx.embers) do e.anim:Stop(); e:Hide() end
-    startForge(fx, w, h)
+    startForge(fx, w, h, seed)
     fx:Show()
     return
   end
@@ -678,7 +713,7 @@ applyFx = function(row, nameText, rank)
     fx.shine:ClearAllPoints(); fx.shine:SetPoint('LEFT', fx, 'LEFT', -5, 0)
     fx.shineMove:SetOffset(w, 0)
     fx.shine:Show()
-    if not fx.shineAnim:IsPlaying() then fx.shineAnim:Play() end
+    phasePlay(fx, fx.shine, fx.shineAnim, 3.7, seed, 1)
   else
     fx.lineAnim:Stop(); fx.line:Hide()
     fx.shineAnim:Stop(); fx.shine:Hide()
@@ -691,7 +726,7 @@ applyFx = function(row, nameText, rank)
       e:SetVertexColor(c[1], c[2], c[3])
       e:ClearAllPoints(); e:SetPoint('CENTER', fx, 'BOTTOMLEFT', w * e.x, 2)
       e:Show()
-      if not e.anim:IsPlaying() then e.anim:Play() end
+      phasePlay(fx, e, e.anim, e.period, seed, 0)
     else
       e.anim:Stop(); e:Hide()
     end
@@ -779,8 +814,8 @@ end
 
 -- Groups in the search list: the leader's, at the right end of the title line, where there is
 -- room (titles are usually short). The title gives up what the stars take.
--- While '/bl titles' is on, keystone group titles are saved (with their dungeon) to learn how
--- people write the key level. They stay in the saved variables until '/bl titles clear'.
+-- While '/vt titles' is on, keystone group titles are saved (with their dungeon) to learn how
+-- people write the key level. They stay in the saved variables until '/vt titles clear'.
 local TITLES_MAX = 2000
 
 -- Also counts the item level each key level asks for ("10:870" = 12 groups), once per group a
@@ -816,8 +851,110 @@ function BL:TitlesCommand(rest)
     :format(t.on and 'on' or 'off', t.n))
 end
 
+-- Premade Groups: each member's class icon (round, as on portraits) in place of their role icon.
+-- Blizzard fills the icons from the right end of the list (Icons[n]) down, tanks first, then
+-- healers, then damage; the members are sorted the same way here. Blizzard sets its role icons
+-- again on every update, so turning this off needs nothing more.
+local CLASS_CIRCLES = 'Interface\\TargetingFrame\\UI-Classes-Circles'
+local ROLE_ORDER = { 'TANK', 'HEALER', 'DAMAGER' }
+local NEEDED = { TANK = 1, HEALER = 1, DAMAGER = 3 }
+local ROLE_ICONS = 'Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES'
+local ROLE_COORDS = {
+  TANK = { 0, 19/64, 22/64, 41/64 }, HEALER = { 20/64, 39/64, 1/64, 20/64 }, DAMAGER = { 20/64, 39/64, 22/64, 41/64 },
+}
+local function classIcons(entry)
+  if not BL.settings.lfgClassIcons or not C_LFGList.GetSearchResultMemberInfo or not CLASS_ICON_TCOORDS then return end
+  local enum = entry.DataDisplay and entry.DataDisplay.Enumerate
+  local icons = enum and enum.Icons
+  if type(icons) ~= 'table' or not icons[1] then return end
+  local numMembers = select(14, C_LFGList.GetSearchResultInfo(entry.resultID)) or 0
+  local byRole = { TANK = {}, HEALER = {}, DAMAGER = {} }
+  for m = 1, numMembers do
+    local role, class = C_LFGList.GetSearchResultMemberInfo(entry.resultID, m)
+    if byRole[role] then table.insert(byRole[role], class) end
+  end
+  local members = {}
+  for _, role in ipairs(ROLE_ORDER) do
+    for _, class in ipairs(byRole[role]) do members[#members + 1] = class end
+  end
+  local shown = 0
+  for _, icon in ipairs(icons) do if icon:IsShown() then shown = shown + 1 end end
+  -- What the group still needs (1 tank, 1 healer, 3 damage), for its empty slots: with class
+  -- icons the roles of the members no longer show, so the missing ones do, faded.
+  local missing = {}
+  if shown == 5 then
+    for _, role in ipairs(ROLE_ORDER) do
+      for _ = #byRole[role] + 1, NEEDED[role] do missing[#missing + 1] = role end
+    end
+  end
+  for i, icon in ipairs(icons) do
+    -- Filled slots run from Icons[shown] down: member k is Icons[shown - k + 1]; the empty ones
+    -- follow, so empty slot j is Icons[shown - #members - j + 1].
+    local k = shown - i + 1
+    local class = icon:IsShown() and members[k]
+    local coords = class and CLASS_ICON_TCOORDS[class]
+    local need = icon:IsShown() and not members[k] and missing[k - #members]
+    if coords then
+      icon:SetTexture(CLASS_CIRCLES)
+      icon:SetTexCoord(unpack(coords))
+    elseif need then
+      icon:SetTexture(ROLE_ICONS)
+      icon:SetTexCoord(unpack(ROLE_COORDS[need]))
+      icon:SetDesaturated(true)
+      icon:SetAlpha(icon:GetAlpha() * 0.55)
+    end
+  end
+end
+
+-- The group's tooltip: each member's class, in its color, and role, in the order of the icons.
+-- Skipped when the game's tooltip already names their classes.
+-- The role as its icon, the one Premade Groups uses (pixels in its 64 x 64 texture).
+local ROLE_PIXELS = { TANK = '0:19:22:41', HEALER = '20:39:1:20', DAMAGER = '20:39:22:41' }
+local function roleIcon(role)
+  return ('|T%s:16:16:0:0:64:64:%s|t'):format(ROLE_ICONS, ROLE_PIXELS[role])
+end
+local function memberLines(tooltip, resultID)
+  if not BL.settings.lfgClassIcons or not C_LFGList.GetSearchResultMemberInfo then return end
+  local numMembers = select(14, C_LFGList.GetSearchResultInfo(resultID)) or 0
+  local byRole = { TANK = {}, HEALER = {}, DAMAGER = {} }
+  local names = {}
+  for m = 1, numMembers do
+    local role, class, className = C_LFGList.GetSearchResultMemberInfo(resultID, m)
+    if byRole[role] and class then
+      table.insert(byRole[role], { class = class, name = className or class })
+      if className then names[className] = true end
+    end
+  end
+  local tipName = tooltip:GetName()
+  for i = 1, tooltip:NumLines() do
+    local line = tipName and _G[tipName .. 'TextLeft' .. i]
+    local text = line and line:GetText()
+    if text then
+      for n in pairs(names) do if text:find(n, 1, true) then return end end
+    end
+  end
+  local first = true
+  for _, role in ipairs(ROLE_ORDER) do
+    for _, m in ipairs(byRole[role]) do
+      if first then tooltip:AddLine(' '); first = false end
+      local c = (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS)[m.class]
+      tooltip:AddDoubleLine(m.name, roleIcon(role), c and c.r or 1, c and c.g or 1, c and c.b or 1, 1, 1, 1)
+    end
+  end
+end
+
+-- The dungeon line, lighter than Blizzard's dark gray (delisted groups keep their own color).
+local function lightenActivity(entry)
+  local r, g, b = entry.ActivityName:GetTextColor()
+  if r and math.abs(r - g) < 0.02 and math.abs(g - b) < 0.02 and r > 0.3 and r < 0.65 then
+    entry.ActivityName:SetTextColor(0.85, 0.85, 0.85)
+  end
+end
+
 local function updateSearchEntry(entry)
   if not entry or not entry.resultID or not entry.Name or not entry.ActivityName then return end
+  classIcons(entry)
+  lightenActivity(entry)
   local fs = rowLabel(entry)
   local _, activityID, title, _, _, ilvl, _, _, _, _, _, _, leader = C_LFGList.GetSearchResultInfo(entry.resultID)
   recordTitle(activityID, title, ilvl, entry.resultID)
@@ -833,7 +970,26 @@ local function updateSearchEntry(entry)
   end
   -- Blizzard gives the dungeon line the room the row has for text; the title line gets the same.
   local room = entry.ActivityName:GetWidth() or 0
-  if not BL.settings.keysLFG or not data() or not leader or room <= 0 then
+  local ours = BL.settings.keysLFG and data() and leader
+  -- The first time the list is drawn its rows have no width yet: the texts are set now and the
+  -- row is done again on the next frame, instead of showing Blizzard's row until its next update.
+  if ours and room <= 0 then
+    if mode == 'keystone' then
+      entry.Name:SetText(leader:match('^[^-]+') or leader)
+      entry.ActivityName:SetText(BL:KeyLine(dungeonName, title))
+    end
+    fs:Hide(); stopFx(entry.blFx)
+    local id = entry.resultID
+    if not entry.blRetry then
+      entry.blRetry = true
+      C_Timer.After(0, function()
+        entry.blRetry = nil
+        if entry.resultID == id and entry:IsVisible() then updateSearchEntry(entry) end
+      end)
+    end
+    return
+  end
+  if not ours then
     fs:Hide(); stopFx(entry.blFx)
     if room > 0 then entry.Name:SetWidth(room) end
     return
@@ -884,7 +1040,28 @@ function BL:RefilterLFG()
   end
 end
 
+-- Draws the group list and the applicants again (after a setting that changes their rows).
+function BL:RefreshLFGRows()
+  self:RefilterLFG()
+  local viewer = LFGListFrame and LFGListFrame.ApplicationViewer
+  if viewer and viewer:IsVisible() and LFGListApplicationViewer_UpdateResults then
+    LFGListApplicationViewer_UpdateResults(viewer)
+  end
+end
+
+-- At login: the data is updated every hour; two days without it means the updater stopped.
+local STALE = 2 * 86400
+local function staleWarning()
+  local d = data()
+  if not BL.settings.staleWarn or not d or not d.updated then return end
+  local age = time() - d.updated
+  if age > STALE then
+    BL:Print(('the Mythic+ data is %d days old. Run "Vetted Updater" in the addon folder to update it.'):format(math.floor(age / 86400)))
+  end
+end
+
 function BL:InstallKeys()
+  C_Timer.After(8, staleWarning)
   if type(LFGListSearchPanel_UpdateResultList) == 'function' then
     hooksecurefunc('LFGListSearchPanel_UpdateResultList', filterResults)
   end
@@ -896,11 +1073,75 @@ function BL:InstallKeys()
   end
   if type(LFGListUtil_SetSearchEntryTooltip) == 'function' then
     hooksecurefunc('LFGListUtil_SetSearchEntryTooltip', function(tooltip, resultID)
-      if not BL.settings.keysLFG then return end
+      memberLines(tooltip, resultID)
+      if not BL.settings.keysLFG then tooltip:Show(); return end
       local _, activityID, _, _, _, _, _, _, _, _, _, _, leader = C_LFGList.GetSearchResultInfo(resultID)
       if leader then BL:KeysHover(tooltip, leader, BL:KeysDungeon(activityID)) end
     end)
   end
+  -- Friends list (in-game friends; Battle.net friends are skipped): stars at the right of each
+  -- row with the league under them, and the summary beside the friend's tooltip on hover.
+  local function friendName(row)
+    if row.buttonType == FRIENDS_BUTTON_TYPE_WOW and row.id then return (GetFriendInfo(row.id)) end
+  end
+  local function friendEnter(row)
+    if not BL.settings.keysFriends then return end
+    local name = friendName(row)
+    if not name or not BL:Keys(name) then return end
+    local beside = FriendsTooltip and FriendsTooltip:IsShown() and FriendsTooltip
+    if beside then
+      GameTooltip:SetOwner(beside, 'ANCHOR_NONE')
+      GameTooltip:SetPoint('TOPLEFT', beside, 'BOTTOMLEFT', 0, -2)
+    else
+      GameTooltip:SetOwner(row, 'ANCHOR_RIGHT')
+    end
+    GameTooltip:SetText(name)
+    BL:KeysHover(GameTooltip, name, nil)
+  end
+  local function friendLeave(row)
+    if GameTooltip:IsOwned(row) or (FriendsTooltip and GameTooltip:IsOwned(FriendsTooltip)) then GameTooltip:Hide() end
+  end
+  if FriendsFrame_UpdateFriendButton then
+    hooksecurefunc('FriendsFrame_UpdateFriendButton', function(row)
+      local name = BL.settings.keysFriends and friendName(row)
+      local rec = name and BL:Keys(name)
+      if rec and rec.stars then
+        if not row.blStars then
+          row.blStars = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+          row.blStars:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -8, -4)
+          row.blLeague = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+          row.blLeague:SetPoint('TOPRIGHT', row.blStars, 'BOTTOMRIGHT', 0, 0)
+          -- The season score before the league, in its color, then a dim dot between them (its
+          -- own text: the league's glow stays on the league word).
+          row.blScore = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+          row.blScore:SetPoint('RIGHT', row.blLeague, 'LEFT', -4, 0)
+        end
+        row.blStars:SetText(BL:StarsText(rec.stars, 16)); row.blStars:Show()
+        row.blLeague:SetText(BL:LeagueText(name)); row.blLeague:Show()
+        local k = rankOf(rec)
+        if k and rec.score and rec.score > 0 then
+          row.blScore:SetText(('|cff%02x%02x%02x%d|r  |cff6b6b75·|r'):format(tonumber(k.color:match('^(%d+)')), tonumber(k.color:match('^%d+:(%d+)')), tonumber(k.color:match('(%d+)$')), rec.score))
+          row.blScore:Show()
+        else
+          row.blScore:Hide()
+        end
+        -- The league's effect on the league word (the friend's name is the game's, left alone).
+        if BL.settings.keysNameFx then applyFx(row, row.blLeague, rankOf(rec)) else stopFx(row.blFx) end
+        -- Keep the name and zone clear of them.
+        local room = math.max(60, row:GetWidth() - 100)
+        if row.name then row.name:SetWidth(room) end
+        if row.info then row.info:SetWidth(room) end
+      elseif row.blStars then
+        row.blStars:Hide(); row.blLeague:Hide(); row.blScore:Hide(); stopFx(row.blFx)
+      end
+      if not row.blHover then
+        row.blHover = true
+        row:HookScript('OnEnter', friendEnter)
+        row:HookScript('OnLeave', friendLeave)
+      end
+    end)
+  end
+
   -- Players in the world: off by default. Compact or full, as for applicants.
   GameTooltip:HookScript('OnTooltipSetUnit', function(tooltip)
     if not BL.settings.keysWorld then return end

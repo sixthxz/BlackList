@@ -41,6 +41,7 @@ local function rosterUpdate()
   end
   local first = not inGroup
   inGroup = true
+  BL:RememberGroup()
   for _, u in ipairs(BL:GroupUnits()) do
     local full = BL:UnitFullName(u)
     if full then
@@ -144,6 +145,7 @@ function BL:InstallGuard()
 
   local f = CreateFrame('Frame')
   for ev in pairs(BL.CHANNEL_LABEL) do f:RegisterEvent(ev) end
+  f:RegisterEvent('CHAT_MSG_SYSTEM')
   for _, ev in ipairs({ 'PARTY_INVITE_REQUEST', 'DUEL_REQUESTED', 'TRADE_SHOW', 'GUILD_INVITE_REQUEST',
     'PET_BATTLE_PVP_DUEL_REQUESTED', 'GROUP_ROSTER_UPDATE', 'WHO_LIST_UPDATE', 'PLAYER_TARGET_CHANGED', 'UPDATE_MOUSEOVER_UNIT',
     'LFG_LIST_APPLICANT_LIST_UPDATED', 'LFG_LIST_APPLICANT_UPDATED' }) do
@@ -151,7 +153,9 @@ function BL:InstallGuard()
   end
   f:SetScript('OnEvent', function(_, event, ...)
     local a1, a2 = ...
-    if BL.CHANNEL_LABEL[event] then
+    if event == 'CHAT_MSG_SYSTEM' then
+      BL:RecordSystem(a1)
+    elseif BL.CHANNEL_LABEL[event] then
 
       BL:RecordMessage(event, a1, a2, (select(9, ...)), (select(12, ...)))
     elseif event == 'PARTY_INVITE_REQUEST' then

@@ -147,6 +147,7 @@ function BL:GroupKeys()
   for _, k in ipairs(keys) do if k.owner then shown[k.owner] = true end end
   local now = GetTime()
   for name, w in pairs(whispered) do
+    if not BL.settings.whisperKeys then break end
     if now - w.t > WHISPER_KEEP then whispered[name] = nil
     elseif not shown[name] then recent[#recent + 1] = { dungeon = w.dungeon, level = w.level, owner = name, whisper = true, t = w.t } end
   end

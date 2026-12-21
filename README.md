@@ -1,61 +1,99 @@
-# BlackList
+# Vetted
 
-*cya loser, wouldn't wanna be ya.*
+*Mythic+ group finder companion.*
 
-A blacklist for World of Warcraft: Legion (7.3.5). Unlike the game's ignore list, people on it are
-gone for good: you don't see them, they can't reach you, and you can't invite them by mistake.
+An addon for World of Warcraft: Legion (7.3.5) on Tauri. It shows every player's Mythic+ record
+where you pick your groups, makes listing your key a single click, and keeps a BlackList of the
+people you never want to play with again.
 
-## What it does
+## Mythic+
 
-- **Hides everything they send**: whispers, say, yell, party, raid, instance, guild and every chat
-  channel, plus emotes.
+- **Leagues.** Your score adds up your best key in each dungeon this season and puts you in a
+  league: Fresh, Casual (706+), Pugger (1000+), Pumper (1200+), Pusher (1400+) and Top 200. From
+  Pumper up, names glow; Pushers burn and the Top 200 get a legendary forge.
+- **Stars.** One to five stars rate a player's last 40 keys: their chests against what the server
+  usually gets in the same dungeon at the same level. Score says how far they got; stars say how
+  they play now.
+- **Premade Groups.** Every group shows its leader with their stars and league, the dungeon and the
+  key level read from the title, and the class icon of each member. Hover a group to see each
+  member's class and role.
+- **Applicants.** Stars, league, score and their best key in that dungeon, on every applicant.
+- **Tooltips.** A short summary when you hover someone; hold Shift for their best key in every
+  dungeon.
+- **Friends list.** Stars and league on each friend, the summary on hover.
+- **List My Key.** First in Premade Groups: lists your keystone in one click, with the item level
+  that fits its level. In a group you can list anyone's key, and keys whispered to you are offered
+  for half an hour.
+- **Cleaner group finder.** Hide heroic or normal dungeon groups, and the categories you never use.
+
+The data comes from Tauri's Mythic+ records and is updated every hour (see *Updates* below).
+
+## BlackList
+
+Unlike the game's ignore list, people on it are gone: you don't see them, they can't reach you, and
+you can't invite them by mistake.
+
+- **Hides everything they send**: whispers, say, yell, party, raid, instance, guild, channels and
+  emotes.
 - **Declines them for you**: group invites, duels, trades, guild invites and pet battle duels, with
   no popup.
-- **Stops your own mistakes**: inviting a blacklisted player (right-click menu, `/inv` or the group
-  finder) is cancelled with a warning on screen.
-- **Group finder**: applicants on your list show with a red row; their tooltip says when and where
-  you blocked them. Groups led by someone on your list are marked too.
-- **Tells your group**: when a blacklisted player joins your group, or applies to it while you are
-  not the leader, a fixed message goes to group chat:
-  `[BlackList] Blacklisted player detected in group: Name-Realm`
-- **Remembers why**: every block keeps the date, the place, the group you were in, who they were
-  (class, race, level, guild) and their last 10 messages. Blocks from chat keep the channel instead
-  of your location.
+- **Stops your own mistakes**: inviting a blacklisted player is cancelled, with a warning on screen.
+- **Warns you**: when one joins your group or applies to it, and on their row in Premade Groups.
+  You can also tell your group: `[Vetted] Blacklisted player detected in group: Name-Realm`
+- **Remembers why**: each block keeps the date, the place, the key, the group you were in, who they
+  were (class, race, level, guild) and what they said. Missing details fill in the next time you
+  see them.
 - **Blocks expire**: 7 days, 30 days, 90 days or permanent. A block that runs its full course and
   gets added again moves one step up. Releasing someone early doesn't count against them.
 - **One list for all your characters.**
 
+### Privacy
+
+Vetted only remembers what players say in your group, in instances and to you, plus system lines
+about them (joined, left the group). It keeps at most 10 lines per player and forgets them after 30
+minutes. They are saved only when you block that player, as the reason for the block. Guild chat
+and public channels are never kept.
+
 ## Install
 
-1. Download the zip from Releases (or the repository as a zip).
-2. Put the `BlackList` folder in `World of Warcraft\Interface\AddOns\`.
-3. Make sure the folder is named exactly `BlackList`.
+**Windows**
+
+1. Download `Vetted.zip` from [Releases](https://github.com/sixthxz/Vetted/releases) and extract it.
+2. Run `Install Vetted.cmd`. It finds your WoW folder (or asks for it), puts Vetted in
+   `Interface\AddOns` and turns on the hourly update.
+
+**Mac and Linux** (WoW through CrossOver, Whisky, Wine, Lutris, Bottles or Steam)
+
+1. Put the `Vetted` folder from the zip in `Interface/AddOns` in your WoW folder.
+2. In a terminal, from that folder: `bash vetted-updater.sh`, and pick the hourly update.
+
+## Updates
+
+The Mythic+ data changes every hour. The updater downloads it in the background, checks it against
+its published SHA-256 and only replaces your copy with a complete, newer one. It can also update the
+addon itself. `/reload` in WoW (or log in again) to load new data.
+
+- Windows: `Vetted Updater.cmd` in the addon folder (turn the hourly update on or off, or update now).
+- Mac and Linux: `bash vetted-updater.sh`.
+
+Vetted warns you at login when its data is more than two days old.
 
 ## Use
 
 | Command | |
 |---|---|
-| `/bl` | Open the list |
-| `/bl add Name-Realm` | Block someone (no name: your target) |
-| `/bl remove Name-Realm` | Release someone |
-| `/bl config` | Settings |
-| `/bl seen Name-Realm` | Show the messages remembered from someone |
+| `/vt` | Open or close Vetted (also `/vetted`) |
+| `/vt bl` | Open your BlackList |
+| `/vt add [Name-Realm]` | Block someone (no name: your target) |
+| `/vt remove Name-Realm` | Release someone |
+| `/vt key` | List your keystone |
+| `/vt guide` | Open the guide |
+| `/vt config` | Settings |
 
 You can also right-click a player (portrait, group, or a name in chat) and pick
-**Add to BlackList**. In chat menus it takes the place of Ignore.
+**Add to BlackList**.
 
-Left-click the minimap button to open the list, right-click it for settings, drag it to move it.
-
-## Settings
-
-- Default block duration
-- Quick block: skip the duration prompt and use the default
-- Cancel my invites to blacklisted players, with or without sound
-- Mark blacklisted players in Premade Groups
-- Announce to group
-- Ignore global channels: don't remember messages from General, Trade and world channels
-- Minimap button
-- How long expired entries are kept
+The minimap button: left-click opens Vetted, right-click opens Settings, drag to move it.
 
 ## License
 
