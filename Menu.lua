@@ -26,14 +26,9 @@ local function buildMythic(f)
   page.none = wrapText(page, 13, C.sub)
   page.none:SetPoint('TOPLEFT', 18, -(HEAD_H + 44)); page.none:SetWidth(f:GetWidth() - 36)
 
-  local list = BL.Button(page, 130, 32, 'List My Key', 'accent')
-  list:SetPoint('BOTTOMLEFT', 16, 16)
-  list:SetScript('OnClick', function(self) BL:ListMyKey(self) end)
-  local settings = BL.Button(page, 100, 32, 'Settings', 'ghost')
-  settings:SetPoint('LEFT', list, 'RIGHT', 8, 0)
-  settings:SetScript('OnClick', function() BL:ToggleSettings('mythic') end)
-
-  page.updated = BL.Text(page, 12, C.sub, 'RIGHT'); page.updated:SetPoint('BOTTOMRIGHT', -18, 26)
+  -- The data's date and the server's average, alone at the foot (List My Key is in Premade
+  -- Groups and /vt key; Settings is the gear in the title bar).
+  page.updated = BL.Text(page, 12, C.sub, 'CENTER'); page.updated:SetPoint('BOTTOM', 0, 18)
   f.pages.mythic = page
 end
 

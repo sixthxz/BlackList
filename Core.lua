@@ -29,10 +29,11 @@ local DEFAULTS = {
   lfgMythic = true, -- dungeon groups shown in Premade Groups, by difficulty (Mythic+ always)
   lfgHeroic = true,
   lfgNormal = true,
-  keystoneBar = true, lfgCoreOnly = false,
+  keystoneBar = true,
+  lfgCoreOnly = true, -- new installs: only Dungeons and Legion raids in Premade Groups
   keyIlvl = true,
-  catQuesting = true, catDungeons = true, catScenarios = true,
-  catRaidsLegion = true, catRaidsLegacy = true, catCustom = true,
+  catQuesting = false, catDungeons = true, catScenarios = false,
+  catRaidsLegion = true, catRaidsLegacy = false, catCustom = false,
 }
 
 function BL:Print(msg) print('|cffd6333fVetted:|r ' .. tostring(msg)) end
