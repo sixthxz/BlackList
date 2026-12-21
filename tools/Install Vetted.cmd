@@ -18,7 +18,9 @@ if not exist "%SRC%\install.ps1" goto nodownload
 :install
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%\install.ps1" -Source "%SRC%"
 if errorlevel 1 (pause & exit /b 1)
-for /f "usebackq delims=" %%p in ("%LOCALAPPDATA%\Vetted\wow-path.txt") do set "WOW=%%p"
+rem The WoW folder install.ps1 chose, read through PowerShell: the file starts with a UTF-8 BOM
+rem that cmd would keep as part of the path.
+for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "(Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Vetted\wow-path.txt') -TotalCount 1).Trim()"`) do set "WOW=%%p"
 echo.
 echo Turning on the hourly update (Mythic+ data and new Vetted versions)...
 call "%WOW%\Interface\AddOns\Vetted\Vetted Updater.cmd" installaddon
