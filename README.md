@@ -61,7 +61,7 @@ and public channels are never kept.
 1. Open WoW (the login screen is enough): the installer finds it that way, wherever it is.
 2. Download `Vetted.zip` from [Releases](https://github.com/sixthxz/Vetted/releases), open it and
    double-click `Install Vetted.cmd` (extracting first works too). It puts Vetted in
-   `Interface\AddOns`, carries over your old BlackList if you had it, and turns on the hourly update.
+   `Interface\AddOns` and turns on the hourly update.
 3. Restart WoW and type `/vt`.
 
 **Mac and Linux** (WoW through CrossOver, Whisky, Wine, Lutris, Bottles or Steam)

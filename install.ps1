@@ -109,25 +109,6 @@ try {
     }
     Write-Host "Vetted installed in $target"
 
-    # The addon was called BlackList before, and the game keeps an addon's saved data under its
-    # folder's name: each account's BlackList.lua becomes its Vetted.lua (blocks and settings),
-    # unless that account has Vetted data already.
-    $moved = 0
-    $accounts = Join-Path $wow 'WTF\Account'
-    if (Test-Path $accounts) {
-        foreach ($sv in Get-ChildItem -Path $accounts -Directory | ForEach-Object { Join-Path $_.FullName 'SavedVariables' }) {
-            $from = Join-Path $sv 'BlackList.lua'
-            $to = Join-Path $sv 'Vetted.lua'
-            if ((Test-Path $from) -and -not (Test-Path $to)) { Copy-Item $from $to; $moved++ }
-        }
-    }
-    if ($moved -gt 0) { Write-Host "Your BlackList carried over to Vetted ($moved account(s))." }
-    $old = Join-Path $addons 'BlackList\BlackList.toc'
-    if (Test-Path $old) {
-        Write-Host ''
-        Write-Host 'Note: the old BlackList addon is still in your AddOns folder. Vetted replaces it:'
-        Write-Host 'delete the Interface\AddOns\BlackList folder.'
-    }
     exit 0
 } catch {
     Write-Host "Install failed: $($_.Exception.Message)"
