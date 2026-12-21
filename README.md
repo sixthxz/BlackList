@@ -56,21 +56,42 @@ and public channels are never kept.
 
 ## Install
 
-**Windows**
+> **Download from the links below, not from GitHub's green "Code" button.** That button gives you
+> the project's source, which WoW does not load as Vetted.
 
-1. Open WoW (the login screen is enough): the installer finds it that way, wherever it is.
-2. Download `Vetted.zip` from [Releases](https://github.com/sixthxz/Vetted/releases), open it and
-   double-click `Install Vetted.cmd` (extracting first works too). It puts Vetted in
-   `Interface\AddOns` and turns on the hourly update.
+There are two ways. Both give you the same addon and the same hourly update.
+
+### Option 1: by hand (recommended, no warnings)
+
+**[⬇️ Download Vetted-addon.zip](https://github.com/sixthxz/Vetted/releases/latest/download/Vetted-addon.zip)**
+
+1. Open the zip and drag the `Vetted` folder into `Interface\AddOns` in your WoW folder
+   (for example `...\Legion\Interface\AddOns\Vetted`).
+2. Open that `Vetted` folder and double-click `Vetted Updater.cmd`. Choose **1**: every hour it
+   updates the Mythic+ data (stars, leagues, scores) and installs new versions of Vetted.
+   You do this once; it keeps working after restarting your PC.
 3. Restart WoW and type `/vt`.
 
-**By hand** (any system): download `Vetted-addon.zip` instead, which holds only the `Vetted` folder,
-and put that folder in `Interface\AddOns`. For the hourly update, open `Vetted Updater.cmd` in it
-(Windows) or run `bash vetted-updater.sh` from it (Mac and Linux).
+### Option 2: installer (one double-click, may show a virus warning)
 
-**Mac and Linux** (WoW through CrossOver, Whisky, Wine, Lutris, Bottles or Steam)
+**[⬇️ Download Vetted.zip](https://github.com/sixthxz/Vetted/releases/latest/download/Vetted.zip)**
 
-1. Put the `Vetted` folder from `Vetted-addon.zip` in `Interface/AddOns` in your WoW folder.
+1. Open WoW (the login screen is enough): the installer finds it that way, wherever it is.
+2. Open the zip and double-click `Install Vetted.cmd`. It puts Vetted in `Interface\AddOns` and
+   turns on the hourly update.
+3. Restart WoW and type `/vt`.
+
+**About the warning.** Your browser or Windows may say *"Virus detected"*, *"Unknown publisher"* or
+show a blue SmartScreen box. It is a false positive: the installer downloads Vetted from GitHub and
+runs a script, the same steps some viruses take, and it has no paid digital signature. Every line
+of it is in this repository. If you'd rather not deal with it, use Option 1: it is the same addon.
+For SmartScreen: **More info → Run anyway**.
+
+### Mac and Linux (WoW through CrossOver, Whisky, Wine, Lutris, Bottles or Steam)
+
+1. Put the `Vetted` folder from
+   [Vetted-addon.zip](https://github.com/sixthxz/Vetted/releases/latest/download/Vetted-addon.zip)
+   in `Interface/AddOns` in your WoW folder.
 2. In a terminal, from that folder: `bash vetted-updater.sh`, and pick the hourly update.
 
 ## Updates
