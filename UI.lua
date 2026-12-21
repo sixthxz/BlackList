@@ -765,7 +765,7 @@ local function buildMinimap()
     local angle = math.rad(BL.settings.minimapAngle or 200)
     local x, y = math.cos(angle), math.sin(angle)
     if GetMinimapShape and GetMinimapShape() == 'SQUARE' then local n = math.max(math.abs(x), math.abs(y)); x, y = x / n, y / n end
-    b:ClearAllPoints(); b:SetPoint('CENTER', Minimap, 'CENTER', x * (Minimap:GetWidth() / 2 + 4), y * (Minimap:GetHeight() / 2 + 4))
+    b:ClearAllPoints(); b:SetPoint('CENTER', Minimap, 'CENTER', x * (Minimap:GetWidth() / 2 + 10), y * (Minimap:GetHeight() / 2 + 10))
   end
   b:RegisterForClicks('LeftButtonUp', 'RightButtonUp')
   b:RegisterForDrag('LeftButton')
