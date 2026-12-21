@@ -1,4 +1,4 @@
-local _, BL = ...
+local ADDON, BL = ...
 
 local KEEP_STEPS = { 30, 60, 90, 180 }
 
@@ -59,6 +59,7 @@ local TOP = 12 -- first row, from the top of the scrolling page
 local VIEW_TOP = 100 -- the scrolling area starts under the title bar and the tabs
 local SUB_TOP = 130 -- and under the section buttons, in the Mythic+ tab
 local FRAME_H = 470 -- both tabs keep this height; longer pages scroll
+local FOOT = 30 -- room under the pages for the signature
 
 local CATEGORIES = { 'catQuesting', 'catDungeons', 'catScenarios', 'catRaidsLegion', 'catRaidsLegacy', 'catCustom' }
 local CORE = { catDungeons = true, catRaidsLegion = true }
@@ -89,7 +90,7 @@ end
 
 local function scrollPage(f, top)
   local sf = CreateFrame('ScrollFrame', nil, f)
-  sf:SetPoint('TOPLEFT', 0, -(top or VIEW_TOP)); sf:SetPoint('BOTTOMRIGHT', 0, 12)
+  sf:SetPoint('TOPLEFT', 0, -(top or VIEW_TOP)); sf:SetPoint('BOTTOMRIGHT', 0, FOOT)
   local page = CreateFrame('Frame', nil, sf); page:SetSize(f:GetWidth(), 10)
   sf:SetScrollChild(page)
   sf.thumb = sf:CreateTexture(nil, 'OVERLAY'); sf.thumb:SetWidth(3); sf.thumb:SetColorTexture(1, 1, 1, 0.25)
@@ -210,6 +211,11 @@ function BL:BuildSettings()
   end)
   f.switches[1] = mm
   local ml = self.Text(head, 12, C.sub); ml:SetPoint('RIGHT', mm, 'LEFT', -8, 0); ml:SetText('Minimap button')
+
+  -- The signature, with the version (the one bug reports ask for), read from the toc.
+  local version = GetAddOnMetadata and GetAddOnMetadata(ADDON, 'Version')
+  local sign = self.Text(f, 11, C.sub, 'CENTER'); sign:SetPoint('BOTTOM', 0, 11); sign:SetAlpha(0.8)
+  sign:SetText(version and ('Vetted ' .. version .. ' · by sixthxz') or 'Vetted · by sixthxz')
 
   local tabs = self.Segmented(f, { 'Mythic+', 'BlackList' }, 120, 26, 4); tabs:SetPoint('TOPLEFT', 14, -58)
   f.tabs = tabs.buttons
