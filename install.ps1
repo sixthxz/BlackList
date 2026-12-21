@@ -1,5 +1,5 @@
 # Vetted installer, run by "Install Vetted.cmd" (next to the Vetted folder in the download).
-# Finds WoW (or asks for it), puts the Vetted folder in Interface\AddOns (replacing the one there,
+# Finds WoW (the one open, or asks to open it, or lets the player choose it), puts the Vetted folder in Interface\AddOns (replacing the one there,
 # keeping your settings in the hourly update and data newer than the download's), then installs the
 # hourly update of the Mythic+ data and addon.
 # Exit codes: 0 installed, 1 failed, 2 cancelled.
@@ -8,30 +8,60 @@ $ErrorActionPreference = 'Stop'
 $configDir = Join-Path $env:LOCALAPPDATA 'Vetted'
 $remember = Join-Path $configDir 'wow-path.txt'
 
-function IsWow($dir) { $dir -and (Test-Path (Join-Path $dir 'Interface\AddOns')) -and (Get-ChildItem $dir -Filter 'Wow*.exe' -ErrorAction SilentlyContinue) }
+# A WoW folder: the one with Wow.exe (Interface\AddOns is made when it is missing).
+function IsWow($dir) { $dir -and (Test-Path -LiteralPath $dir) -and (Get-ChildItem -LiteralPath $dir -Filter 'Wow*.exe' -ErrorAction SilentlyContinue) }
 
-# Where WoW may be: the one used last time, then the usual folders of the Tauri launcher and of WoW.
-function Find-Wow {
-    if (Test-Path $remember) {
-        $last = (Get-Content $remember -TotalCount 1).Trim()
-        if (IsWow $last) { return $last }
-    }
-    $roots = Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root }
-    $tails = 'Games\TL\Tauri Launcher\Legion', 'TL\Tauri Launcher\Legion', 'Tauri Launcher\Legion', 'Games\Tauri Launcher\Legion',
-             'Program Files\Tauri Launcher\Legion', 'Program Files (x86)\Tauri Launcher\Legion',
-             'Games\World of Warcraft', 'World of Warcraft', 'Games\Legion', 'Legion'
-    foreach ($root in $roots) { foreach ($tail in $tails) { $dir = Join-Path $root $tail; if (IsWow $dir) { return $dir } } }
-    return $null
+# The folders of the WoW games open right now: the surest way to find the one the player uses,
+# wherever it is and however many they have.
+function Running-Wow {
+    @(Get-CimInstance Win32_Process -Filter "Name LIKE 'Wow%.exe'" -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.ExecutablePath } | Where-Object { $_ } |
+        ForEach-Object { Split-Path $_ } | Select-Object -Unique | Where-Object { IsWow $_ })
 }
 
+# The folder chosen by hand. Choosing Interface or AddOns (or a folder inside WoW) is fine too:
+# it goes up to the folder with Wow.exe.
 function Ask-Wow {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dialog.Description = 'Choose your WoW Legion folder (the one with Wow.exe and the Interface folder).'
+    $dialog.Description = 'Choose your WoW Legion folder (the one with Wow.exe).'
     while ($true) {
         if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
-        if (IsWow $dialog.SelectedPath) { return $dialog.SelectedPath }
-        Write-Host 'That folder has no Wow.exe and Interface\AddOns. Choose the WoW folder itself.'
+        $dir = $dialog.SelectedPath
+        for ($i = 0; $i -lt 4 -and $dir; $i++) {
+            if (IsWow $dir) { return $dir }
+            $dir = Split-Path $dir
+        }
+        Write-Host 'That folder has no Wow.exe. Choose the WoW folder itself.'
+    }
+}
+
+# Which WoW: the one open now (asked to open it when none is), or the one installed to last time.
+function Find-Wow {
+    while ($true) {
+        $open = @(Running-Wow)
+        if ($open.Count -eq 1) {
+            Write-Host "WoW is open: $($open[0])"
+            return $open[0]
+        }
+        if ($open.Count -gt 1) {
+            Write-Host 'More than one WoW is open:'
+            for ($i = 0; $i -lt $open.Count; $i++) { Write-Host ("  {0}. {1}" -f ($i + 1), $open[$i]) }
+            $n = Read-Host 'Install Vetted in which one? (number)'
+            if ($n -match '^\d+$' -and [int]$n -ge 1 -and [int]$n -le $open.Count) { return $open[[int]$n - 1] }
+            continue
+        }
+        if (Test-Path $remember) {
+            $last = (Get-Content $remember -TotalCount 1).Trim()
+            if (IsWow $last) {
+                Write-Host "Vetted was installed here before: $last"
+                return $last
+            }
+        }
+        Write-Host ''
+        Write-Host 'Open WoW (the login screen is enough) so Vetted can find it, then press Enter.'
+        $answer = Read-Host 'Or type B and Enter to choose the WoW folder yourself'
+        if ($answer -match '^[bB]') { return Ask-Wow }
     }
 }
 
@@ -39,18 +69,15 @@ try {
     if (-not (Test-Path (Join-Path $Source 'Vetted.toc'))) { throw "the Vetted folder is not next to this installer ($Source)" }
     $wow = Find-Wow
     if ($wow) {
-        Write-Host "WoW found: $wow"
         $answer = Read-Host 'Install Vetted there? (Y/n)'
         if ($answer -match '^[nN]') { $wow = Ask-Wow }
-    } else {
-        Write-Host 'WoW was not found by itself. Choose its folder in the window that opens.'
-        $wow = Ask-Wow
     }
     if (-not $wow) { Write-Host 'Cancelled: nothing was installed.'; exit 2 }
     if (-not (Test-Path $configDir)) { New-Item -ItemType Directory -Path $configDir | Out-Null }
     Set-Content -Path $remember -Value $wow -Encoding UTF8
 
     $addons = Join-Path $wow 'Interface\AddOns'
+    if (-not (Test-Path $addons)) { New-Item -ItemType Directory -Path $addons -Force | Out-Null }
     $target = Join-Path $addons 'Vetted'
     $probe = Join-Path $addons '.vetted-write-test'
     try { [IO.File]::WriteAllText($probe, 'ok'); Remove-Item $probe } catch {
@@ -82,12 +109,24 @@ try {
     }
     Write-Host "Vetted installed in $target"
 
-    # The addon was called BlackList before: both at once would share its saved data.
+    # The addon was called BlackList before, and the game keeps an addon's saved data under its
+    # folder's name: each account's BlackList.lua becomes its Vetted.lua (blocks and settings),
+    # unless that account has Vetted data already.
+    $moved = 0
+    $accounts = Join-Path $wow 'WTF\Account'
+    if (Test-Path $accounts) {
+        foreach ($sv in Get-ChildItem -Path $accounts -Directory | ForEach-Object { Join-Path $_.FullName 'SavedVariables' }) {
+            $from = Join-Path $sv 'BlackList.lua'
+            $to = Join-Path $sv 'Vetted.lua'
+            if ((Test-Path $from) -and -not (Test-Path $to)) { Copy-Item $from $to; $moved++ }
+        }
+    }
+    if ($moved -gt 0) { Write-Host "Your BlackList carried over to Vetted ($moved account(s))." }
     $old = Join-Path $addons 'BlackList\BlackList.toc'
-    if ((Test-Path $old) -and -not (Select-String -Path $old -Pattern '^## Title: Vetted' -Quiet)) {
+    if (Test-Path $old) {
         Write-Host ''
-        Write-Host 'Note: the old BlackList addon is still in your AddOns folder. Vetted replaces it'
-        Write-Host '(your list carries over): delete the Interface\AddOns\BlackList folder.'
+        Write-Host 'Note: the old BlackList addon is still in your AddOns folder. Vetted replaces it:'
+        Write-Host 'delete the Interface\AddOns\BlackList folder.'
     }
     exit 0
 } catch {

@@ -7,6 +7,8 @@ cd /d "%~dp0"
 echo  Vetted - installer
 echo  ==================
 echo.
+echo  Tip: have WoW open (the login screen is enough), so the installer finds it.
+echo.
 set "SRC=%~dp0Vetted"
 if exist "%SRC%\install.ps1" goto install
 echo Downloading Vetted...
@@ -26,7 +28,7 @@ echo Turning on the hourly update (Mythic+ data and new Vetted versions)...
 call "%WOW%\Interface\AddOns\Vetted\Vetted Updater.cmd" installaddon
 if exist "%TEMP%\VettedSetup" rd /s /q "%TEMP%\VettedSetup"
 echo.
-echo Done. Start WoW (or /reload) and type /vt.
+echo Done. Restart WoW (close it and open it again: a new addon loads only at start) and type /vt.
 pause
 exit /b 0
 
