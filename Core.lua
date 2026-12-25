@@ -1,5 +1,6 @@
 local ADDON, BL = ...
 _G.Vetted = BL
+local L = BL.L
 
 local DAY = 86400
 BL.DAY = DAY
@@ -16,9 +17,10 @@ local DEFAULTS = {
   announce = true,
   minimap = true,
   minimapAngle = 200,
+  language = 'auto', -- the client's, or one of Locale.lua's
   expiredKeepDays = 90,
   keysLFG = true,
-  keysWorld = false,
+  keysWorld = true,
   keysFriends = true,
   keysTipFx = true, -- league effects on the league line of tooltips
   keysNameFx = true, -- league effects on names in Premade Groups
@@ -26,9 +28,11 @@ local DEFAULTS = {
   staleWarn = true, -- warn at login when the Mythic+ data is old
   keysFull = false, -- tooltips: compact summary (Shift for everything) or every detail
   lfgClassIcons = true, -- Premade Groups: the members' class icons in place of their role icons
-  lfgMythic = true, -- dungeon groups shown in Premade Groups, by difficulty (Mythic+ always)
-  lfgHeroic = true,
-  lfgNormal = true,
+  -- Dungeon groups shown in Premade Groups, by difficulty. Mythic+ always; heroic
+  -- and normal start hidden.
+  lfgMythic = true,
+  lfgHeroic = false,
+  lfgNormal = false,
   keystoneBar = true,
   lfgCoreOnly = true, -- new installs: only Dungeons and Legion raids in Premade Groups
   keyIlvl = true,
@@ -115,16 +119,13 @@ function BL:InitDB()
   local t = db.settings.ilvlTiers
   if type(t) ~= 'table' or (t[1] == 880 and t[2] == 900 and t[3] == 915 and t[4] == 930 and t[5] == 940)
       or (t[1] == 840 and t[2] == 850 and t[3] == 860 and t[4] == 870 and t[5] == 880) then
-    db.settings.ilvlTiers = { 840, 850, 870, 875, 880 }
+    db.settings.ilvlTiers = { 840, 860, 870, 875, 880 }
   end
   self.db, self.settings = db, db.settings
+  self:SetLanguage(db.settings.language)
 
-  db.recent = db.recent or {}
-  self.recent, self.recentCount = db.recent, 0
-  local cutoff = time() - DAY
-  for k, l in pairs(db.recent) do
-    if type(l) ~= 'table' or (l.last or 0) < cutoff then db.recent[k] = nil else self.recentCount = self.recentCount + 1 end
-  end
+  -- Older versions kept the recent messages here, which wrote them to disk.
+  db.recent = nil
 
   for _, e in pairs(db.entries) do e.name = self:FullName(e.name) or e.name end
 end
@@ -206,9 +207,25 @@ BL.mates = {}
 local MATES_TTL = 30 * 60
 function BL:RememberGroup()
   if not IsInGroup() then return end
+  -- The roster may still list the group right after you were out of it: keep what is known.
+  if self.goneAt and GetTime() - self.goneAt < 3 then return end
   local group, now = self:GroupSnapshot(), time()
+  self.lastGroup = group
   for _, m in ipairs(group) do
     if not m.you then self.mates[m.name:lower()] = { t = now, role = m.role, class = m.class, group = group } end
+  end
+end
+
+-- They did not leave you: you were 'kicked', you 'left', or the group was 'disbanded'. The game's
+-- lines for a kick or a disband name nobody, so they are kept for everyone who was in the group.
+function BL:YouGone(how, msg)
+  self.goneAt = GetTime()
+  for _, m in ipairs(self.lastGroup or {}) do
+    local mate = self.mates[m.name:lower()]
+    if mate and mate.group == self.lastGroup and (not mate.youGone or (how == 'kicked' and mate.youGone ~= how)) then
+      mate.youGone = how
+      if how ~= 'left' then self:RecordMessage('CHAT_MSG_SYSTEM', msg, m.name) end
+    end
   end
 end
 
@@ -269,10 +286,13 @@ function BL:CaptureContext(full, unit, source)
       if m.name:lower() == key then ctx.group = group; break end
     end
   end
-  -- They just left the group: the group as it was with them, and their role in it.
+  -- They (or you) just left the group: the group as it was with them, and their role in it.
   local mate = full and self.mates[full:lower()]
   if mate and time() - mate.t < MATES_TTL then
-    if not ctx.group then ctx.group, ctx.leftGroup = mate.group, true end
+    if not ctx.group then
+      ctx.group, ctx.youGone = mate.group, mate.youGone
+      ctx.leftGroup = not mate.youGone or nil
+    end
     ctx.role = ctx.role or mate.role
     if not ctx.class and mate.class then
       ctx.class = mate.class
@@ -296,7 +316,7 @@ function BL:WhereText(ctx)
   if not ctx then return '' end
   local kind = self:BlockType(ctx)
   if kind ~= 'Target' then
-    return ctx.chatChannel and (kind .. ' · ' .. ctx.chatChannel) or kind
+    return ctx.chatChannel and (L[kind] .. ' · ' .. L[ctx.chatChannel]) or L[kind]
   end
   if ctx.keyLevel and ctx.instance then return ctx.instance .. ' +' .. ctx.keyLevel end
   if ctx.instance then
@@ -321,20 +341,20 @@ function BL:DetailRows(ctx, e)
   local level = ctx.level and ctx.level > 0 and tostring(ctx.level) or '-'
   if self:BlockType(ctx) ~= 'Target' then
     -- Blocked by name or from chat: what is missing fills in the first time you see them.
-    local unseen = (ctx.inPerson or ctx.seen) and '-' or '|cff8a8a96not seen yet|r'
+    local unseen = (ctx.inPerson or ctx.seen) and '-' or '|cff8a8a96' .. L['not seen yet'] .. '|r'
     return {
-      { 'Date', date_ }, { 'Channel', ctx.chatChannel or '-' },
-      { 'Class', className or unseen }, { 'Race', ctx.race or unseen },
-      { 'Level', ctx.level and ctx.level > 0 and level or unseen }, { 'Guild', ctx.guild or unseen },
+      { L['Date'], date_ }, { L['Channel'], ctx.chatChannel and L[ctx.chatChannel] or '-' },
+      { L['Class'], className or unseen }, { L['Race'], ctx.race or unseen },
+      { L['Level'], ctx.level and ctx.level > 0 and level or unseen }, { L['Guild'], ctx.guild or unseen },
     }
   end
   return {
-    { 'Date', date_ }, { 'Zone', ctx.instance or ctx.zone or '-' },
-    { 'Instance', ctx.keyLevel and ('Mythic+ level ' .. ctx.keyLevel) or (ctx.instance and ctx.difficulty) or 'Open world' },
-    { 'Affixes', ctx.affixes and #ctx.affixes > 0 and table.concat(ctx.affixes, ', ') or '-' },
-    { 'Class', className and (className .. (ctx.role and (' · ' .. ctx.role) or '')) or '-' },
-    { 'Race / level', ctx.race and (ctx.race .. ' · ' .. level) or '-' },
-    { 'Guild', ctx.guild or '-' },
+    { L['Date'], date_ }, { L['Zone'], ctx.instance or ctx.zone or '-' },
+    { L['Instance'], ctx.keyLevel and (L['Mythic+ level %d']):format(ctx.keyLevel) or (ctx.instance and ctx.difficulty) or L['Open world'] },
+    { L['Affixes'], ctx.affixes and #ctx.affixes > 0 and table.concat(ctx.affixes, ', ') or '-' },
+    { L['Class'], className and (className .. (ctx.role and (' · ' .. L[ctx.role]) or '')) or '-' },
+    { L['Race / level'], ctx.race and (ctx.race .. ' · ' .. level) or '-' },
+    { L['Guild'], ctx.guild or '-' },
   }
 end
 
@@ -343,19 +363,23 @@ function BL:BlockedByText(ctx)
   local hex = 'ebebf2'
   local c = ctx.characterClass and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS)[ctx.characterClass]
   if c then hex = ('%02x%02x%02x'):format(c.r * 255, c.g * 255, c.b * 255) end
-  return 'Blocked by |cff' .. hex .. (ctx.character or '?') .. '|r'
+  return (L['Blocked by %s']):format('|cff' .. hex .. (ctx.character or '?') .. '|r')
 end
 
-function BL:DateText(t, withTime)
+function BL:DateText(t, withTime, noYear)
   if not t then return '' end
-  local s = date('%b ', t) .. tonumber(date('%d', t)) .. date(' %Y', t)
+  -- "Dec 24 2026" in English, "24 dic 2026" in the rest.
+  local month, day = L[date('%b', t)], tonumber(date('%d', t))
+  local s = self.language == 'enUS' and (month .. ' ' .. day) or (day .. ' ' .. month)
+  if not noYear then s = s .. date(' %Y', t) end
   if withTime then s = s .. date(', %H:%M', t) end
   return s
 end
 
 BL.recent, BL.recentCount = {}, 0
--- Privacy: what people write is only kept as proof if you block them soon after. Messages older
--- than this are forgotten, and nothing of it reaches disk unless it is copied into a block.
+-- Privacy: what people write is only kept as proof if you block them soon after. It lives in memory
+-- only (never in the saved data, unless it is copied into a block) and is forgotten after this
+-- long or at any loading screen, whichever comes first.
 local RECENT_TTL = 30 * 60
 local function forgetOld()
   local cutoff = time() - RECENT_TTL
@@ -366,6 +390,11 @@ local function forgetOld()
   for k, m in pairs(BL.mates) do
     if m.t < cutoff then BL.mates[k] = nil end
   end
+end
+-- At every loading screen: login, /reload, entering or leaving an instance, changing continent.
+function BL:ForgetMessages()
+  wipe(self.recent)
+  self.recentCount = 0
 end
 local CHANNEL_LABEL = {
   CHAT_MSG_WHISPER = 'Whisper', CHAT_MSG_SAY = 'Say', CHAT_MSG_YELL = 'Yell',
@@ -385,6 +414,8 @@ local KEPT = { Whisper = true, Say = true, Party = true, Raid = true, ['Raid War
 local SYSTEM_STRINGS = {
   'ERR_LEFT_GROUP_S', 'ERR_RAID_MEMBER_REMOVED_S', 'ERR_JOINED_GROUP_S', 'ERR_RAID_MEMBER_ADDED_S',
   'ERR_INSTANCE_GROUP_ADDED_S', 'ERR_INSTANCE_GROUP_REMOVED_S', 'ERR_NEW_LEADER_S', 'ERR_DECLINE_GROUP_S',
+  'ERR_INVITED_TO_GROUP_SS', 'ERR_INVITED_ALREADY_IN_GROUP_SS', 'ERR_INVITED_TO_GUILD_SSS',
+  'ERR_PARTY_LFG_BOOT_VOTE_SUCCEEDED', 'ERR_PARTY_LFG_BOOT_VOTE_FAILED',
 }
 local systemPatterns
 local function patternOf(s)
@@ -394,6 +425,9 @@ local function patternOf(s)
 end
 function BL:RecordSystem(msg)
   if type(msg) ~= 'string' then return end
+  if msg == ERR_UNINVITE_YOU then return self:YouGone('kicked', msg) end
+  if msg == ERR_GROUP_DISBANDED then return self:YouGone('disbanded', msg) end
+  if msg == ERR_LEFT_GROUP_YOU or msg == ERR_RAID_YOU_LEFT then return self:YouGone('left', msg) end
   if not systemPatterns then
     systemPatterns = {}
     for _, g in ipairs(SYSTEM_STRINGS) do
@@ -404,6 +438,8 @@ function BL:RecordSystem(msg)
   for _, p in ipairs(systemPatterns) do
     local who = msg:match(p)
     if who then
+      -- A player link says who it is in any language, whatever the order of the words.
+      who = msg:match('|Hplayer:([^:|]+)') or who
       who = who:gsub('|H.-|h%[?(.-)%]?|h', '%1'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
       self:RecordMessage('CHAT_MSG_SYSTEM', msg, who)
       return
@@ -445,10 +481,10 @@ end
 function BL:Add(full, unit, days, source, ctx)
   full = self:FullName(full)
   if not full then return end
-  if full:lower() == (self:MyFullName() or ''):lower() then self:Print("You can't blacklist yourself."); return end
+  if full:lower() == (self:MyFullName() or ''):lower() then self:Print(L["You can't blacklist yourself."]); return end
   local key, now = full:lower(), time()
   local old = self.db.entries[key]
-  if old and old.status == 'active' then self:Print(full .. ' is already on your BlackList.'); return end
+  if old and old.status == 'active' then self:Print((L['%s is already on your BlackList.']):format(full)); return end
 
   if unit and (self:UnitFullName(unit) or ''):lower() ~= key then unit = nil end
   unit = unit or self:FindUnit(full)
@@ -479,7 +515,7 @@ function BL:Add(full, unit, days, source, ctx)
   elseif not ctx.level or not ctx.guild then
     self:LookupWho(full, ctx, e)
   end
-  self:Print(('%s blocked (%s).'):format(full, self:DurationText(days)))
+  self:Print((L['%s blocked (%s).']):format(full, self:DurationText(days)))
   self:Changed()
   return e
 end
@@ -522,17 +558,16 @@ function BL:Expire()
 end
 
 function BL:DurationText(days)
-  if days == 0 then return 'Permanent' end
-  return days .. (days == 1 and ' day' or ' days')
+  if days == 0 then return L['Permanent'] end
+  return self.Amount(days, '%d day', '%d days')
 end
 
 function BL:LeftText(e)
-  if not e.expiresAt then return 'Permanent' end
+  if not e.expiresAt then return L['Permanent'] end
   local left = e.expiresAt - time()
-  if left <= 0 then return 'ending' end
-  if left < DAY then return math.ceil(left / 3600) .. ' h' end
-  local d = math.ceil(left / DAY)
-  return d .. (d == 1 and ' day' or ' days')
+  if left <= 0 then return L['ending'] end
+  if left < DAY then return (L['%d h']):format(math.ceil(left / 3600)) end
+  return self.Amount(math.ceil(left / DAY), '%d day', '%d days')
 end
 
 function BL:Entries(status, filter)
@@ -653,8 +688,8 @@ local HELP = {
 }
 
 local function help()
-  BL:Print('commands:')
-  for _, h in ipairs(HELP) do print(('   |cffffd100%s|r  %s'):format(h[1], h[2])) end
+  BL:Print(L['commands:'])
+  for _, h in ipairs(HELP) do print(('   |cffffd100%s|r  %s'):format(h[1], L[h[2]])) end
 end
 
 -- Every command goes under /vt (or /vetted): other addons may use /bl or /blacklist.
@@ -670,9 +705,9 @@ local function command(input)
   elseif cmd == 'add' then
     if rest ~= '' then BL:RequestAdd(rest) else BL:RequestAdd(BL:UnitFullName('target'), 'target') end
   elseif cmd == 'remove' then
-    if rest == '' then BL:Print('Usage: /vt remove <name>'); return end
+    if rest == '' then BL:Print(L['Usage: /vt remove <name>']); return end
     local e = BL:Get(rest)
-    if e then BL:Release(e); BL:Print(e.name .. ' released.') else BL:Print('Not on your BlackList: ' .. rest) end
+    if e then BL:Release(e); BL:Print((L['%s released.']):format(e.name)) else BL:Print((L['Not on your BlackList: %s']):format(rest)) end
   elseif cmd == 'debug' then
     BL.debug = not BL.debug
     BL:Print('Debug ' .. (BL.debug and 'on: every chat line Vetted records is printed.' or 'off.'))
@@ -693,7 +728,7 @@ local function command(input)
   elseif cmd == 'config' or cmd == 'settings' then
     BL:ToggleSettings()
   elseif cmd then
-    BL:Print('Unknown command: ' .. cmd)
+    BL:Print((L['Unknown command: %s']):format(cmd))
     help()
   else
     BL:Toggle()

@@ -1,6 +1,6 @@
 local ADDON, BL = ...
+local L = BL.L
 
-local FONT = STANDARD_TEXT_FONT
 local WHITE = 'Interface\\Buttons\\WHITE8x8'
 -- Our own antialiased circles (Media/circleN.tga): each corner uses the size closest to its radius,
 -- so WoW barely scales it and the edge stays smooth.
@@ -72,10 +72,18 @@ BL.Bar = bar
 
 local function text(parent, size, color, justify)
   local fs = parent:CreateFontString(nil, 'OVERLAY')
-  fs:SetFont(FONT, size or 12, '')
+  fs:SetFont(BL.font, size or 12, '')
   fs:SetTextColor(unpack(color or C.text))
   fs:SetJustifyH(justify or 'LEFT')
   fs:SetWordWrap(false)
+  -- The game's Cyrillic font has no "·" and draws "?": a dash in its place.
+  if BL.language == 'ruRU' then
+    local set = fs.SetText
+    fs.SetText = function(self, t)
+      if type(t) == 'string' then t = t:gsub('·', '-') end
+      set(self, t)
+    end
+  end
   return fs
 end
 BL.Text = text
@@ -104,7 +112,19 @@ local function button(parent, w, h, label, style, radius)
   b.fill = round(b, radius or 10, 'BACKGROUND', 0)
   b.label = text(b, 13, C.text, 'CENTER')
   b.label:SetPoint('CENTER')
-  b.label:SetText(label or '')
+  -- Translations can be longer than the English: the text gets a little smaller, and then goes on
+  -- to a second line where the button has the height for it.
+  local function fit()
+    local room = b:GetWidth() - (b.pad or 10)
+    local tall = b:GetHeight() >= 30
+    b.label:SetWidth(0)
+    for size = 13, tall and 11 or 9, -1 do
+      b.label:SetFont(b.font or BL.font, size, '')
+      if b.label:GetStringWidth() <= room then return end
+    end
+    if tall then b.label:SetWidth(room); b.label:SetWordWrap(true) end
+  end
+  b.label:SetText(label or ''); fit()
   function b:SetStyle(s)
     self.style = STYLES[s] and s or 'ghost'
     local st = STYLES[self.style]
@@ -113,7 +133,7 @@ local function button(parent, w, h, label, style, radius)
   b:SetStyle(style)
   b:SetScript('OnEnter', function(self) if self:IsEnabled() then self.fill:SetColor(unpack(STYLES[self.style][3])) end end)
   b:SetScript('OnLeave', function(self) self.fill:SetColor(unpack(STYLES[self.style][1])) end)
-  function b:SetLabel(t) self.label:SetText(t) end
+  function b:SetLabel(t) self.label:SetText(t); fit() end
   return b
 end
 BL.Button = button
@@ -168,7 +188,7 @@ local function gearButton(parent, onClick)
   b.icon = b:CreateTexture(nil, 'ARTWORK'); b.icon:SetSize(18, 18); b.icon:SetPoint('CENTER')
   b.icon:SetTexture(GEAR); b.icon:SetDesaturated(true); b.icon:SetVertexColor(0.80, 0.80, 0.85)
   b:SetScript('OnClick', onClick)
-  b:HookScript('OnEnter', function(self) GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM'); GameTooltip:SetText('Settings'); GameTooltip:Show() end)
+  b:HookScript('OnEnter', function(self) GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM'); GameTooltip:SetText(L['Settings']); GameTooltip:Show() end)
   b:HookScript('OnLeave', function() GameTooltip:Hide() end)
   return b
 end
@@ -228,7 +248,7 @@ local function buildMain()
   local title = text(head, 16, C.text); title:SetPoint('LEFT', mark, 'RIGHT', 8, 0); title:SetText('Vetted')
 
   -- Sections: the BlackList, your own Mythic+ record, and the guide.
-  local sections = segmented(head, { 'Mythic+', 'BlackList', 'Guide' }, 80, 26)
+  local sections = segmented(head, { L['Mythic+'], 'BlackList', L['Guide'] }, 80, 26)
   sections:SetPoint('LEFT', title, 'RIGHT', 12, 0)
   f.sections = sections.buttons
   for i, key in ipairs({ 'mythic', 'blacklist', 'guide' }) do
@@ -239,7 +259,7 @@ local function buildMain()
   -- The BlackList section.
   local blp = CreateFrame('Frame', nil, f); blp:SetAllPoints()
   f.pages = { blacklist = blp }
-  local seg = segmented(blp, { 'Active', 'Expired' }, 92, 26)
+  local seg = segmented(blp, { L['Active'], L['Expired'] }, 92, 26)
   seg:SetPoint('TOPLEFT', 14, -(HEAD_H + 10))
   f.tabActive, f.tabExpired = seg.buttons[1], seg.buttons[2]
   f.tabActive:SetScript('OnClick', function() BL.view = 'active'; BL.offset = 0; BL:Refresh() end)
@@ -251,21 +271,21 @@ local function buildMain()
   local search = CreateFrame('EditBox', nil, blp)
   search:SetHeight(32); search:SetPoint('TOPLEFT', 16, -(HEAD_H + 52)); search:SetPoint('RIGHT', -16, 0)
   search.fill = round(search, 10, 'BACKGROUND', 0); search.fill:SetColor(unpack(C.input))
-  search:SetFont(FONT, 13, ''); search:SetTextColor(unpack(C.text)); search:SetTextInsets(12, 12, 0, 0)
+  search:SetFont(BL.font, 13, ''); search:SetTextColor(unpack(C.text)); search:SetTextInsets(12, 12, 0, 0)
   search:SetAutoFocus(false)
-  search.hint = text(search, 13, C.sub); search.hint:SetPoint('LEFT', 12, 0); search.hint:SetText('Search name or realm')
+  search.hint = text(search, 13, C.sub); search.hint:SetPoint('LEFT', 12, 0); search.hint:SetText(L['Search name or realm'])
   search:SetScript('OnTextChanged', function(self)
     self.hint:SetShown(self:GetText() == '')
     BL.filter = self:GetText(); BL.offset = 0; BL:Refresh()
   end)
   search:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
   search:SetScript('OnEnterPressed', function(self) self:ClearFocus() end)
-  local byName = button(blp, 92, 32, '+ By name', 'ghost'); byName:SetPoint('TOPRIGHT', -16, -(HEAD_H + 8))
+  local byName = button(blp, 92, 32, L['+ By name'], 'ghost'); byName:SetPoint('TOPRIGHT', -16, -(HEAD_H + 8))
   byName:SetScript('OnClick', function() StaticPopup_Show('BLACKLIST_ADD_NAME') end)
-  local byTarget = button(blp, 84, 32, '+ Target', 'accent'); byTarget:SetPoint('RIGHT', byName, 'LEFT', -8, 0)
+  local byTarget = button(blp, 84, 32, L['+ Target'], 'accent'); byTarget:SetPoint('RIGHT', byName, 'LEFT', -8, 0)
   byTarget:SetScript('OnClick', function()
     local full = BL:UnitFullName('target')
-    if not full then BL:Print('Target a player first.'); return end
+    if not full then BL:Print(L['Target a player first.']); return end
     BL:RequestAdd(full, 'target', 'target')
   end)
 
@@ -321,8 +341,8 @@ function BL:Refresh()
     if section ~= 'blacklist' and self.RefreshMenuPage then self:RefreshMenuPage(section) end
   end
   if f and f:IsShown() and self.section == 'blacklist' then
-    f.tabActive:SetLabel('Active ' .. self:Count('active'))
-    f.tabExpired:SetLabel('Expired ' .. self:Count('expired'))
+    f.tabActive:SetLabel(L['Active'] .. ' ' .. self:Count('active'))
+    f.tabExpired:SetLabel(L['Expired'] .. ' ' .. self:Count('expired'))
     f.tabActive:SetStyle(self.view == 'active' and 'accent' or 'seg')
     f.tabExpired:SetStyle(self.view == 'expired' and 'accent' or 'seg')
     local list = self:Entries(self.view, self.filter)
@@ -336,25 +356,34 @@ function BL:Refresh()
         r.avatar:SetPlayer(e.name, e.class)
         r.name:SetText(e.name); r.name:SetTextColor(classColor(e.class))
         if e.status == 'active' then
-          r.sub:SetText(self:DateText(e.addedAt, true) .. ' · ' .. where(e))
+          -- The year only when it is another: the entry has the whole date.
+          r.sub:SetText(self:DateText(e.addedAt, true, date('%Y', e.addedAt) == date('%Y')) .. ' · ' .. where(e))
           r.left:SetText(self:LeftText(e))
           if e.days == 0 then r.pill.fill:SetColor(0.86, 0.24, 0.24, 0.22); r.left:SetTextColor(1, 0.60, 0.60)
           else r.pill.fill:SetColor(1, 1, 1, 0.07); r.left:SetTextColor(unpack(C.text)) end
         else
-          local how = e.endReason == 'released' and 'Released ' or 'Ended '
-          r.sub:SetText(how .. self:DateText(e.endedAt) .. ' · had ' .. self:DurationText(e.days))
+          local how = e.endReason == 'released' and L['Released %s · had %s'] or L['Ended %s · had %s']
+          r.sub:SetText(how:format(self:DateText(e.endedAt), self:DurationText(e.days)))
           local left = math.max(0, math.ceil(((e.endedAt or 0) + (self.settings.expiredKeepDays or 90) * self.DAY - time()) / self.DAY))
-          r.left:SetText('deleted in ' .. left .. 'd'); r.left:SetTextColor(unpack(C.sub))
+          r.left:SetText((L['deleted in %dd']):format(left)); r.left:SetTextColor(unpack(C.sub))
           r.pill.fill:SetColor(1, 1, 1, 0.04)
         end
         r.pill:SetWidth(math.ceil(r.left:GetStringWidth()) + 22)
+        -- All the room up to the pill, and a little smaller for a long place.
+        local room = r:GetWidth() - 56 - r.pill:GetWidth() - 18
+        r.sub:SetWidth(0)
+        for size = 12, 10, -1 do
+          r.sub:SetFont(BL.font, size, '')
+          if r.sub:GetStringWidth() <= room then break end
+        end
+        r.sub:SetWidth(room)
         r.bg:SetColor(C.accent[1], C.accent[2], C.accent[3], (self.selected == e) and 0.10 or 0)
         r:Show()
       else
         r:Hide()
       end
     end
-    f.empty:SetText(#list == 0 and (self.filter ~= '' and 'Nobody matches.' or (self.view == 'active' and 'Nobody on your BlackList.' or 'No expired entries.')) or '')
+    f.empty:SetText(#list == 0 and (self.filter ~= '' and L['Nobody matches.'] or (self.view == 'active' and L['Nobody on your BlackList.'] or L['No expired entries.'])) or '')
   end
   if self.details and self.details:IsShown() then self:ShowDetails(self.selected) end
   if self.settingsFrame and self.settingsFrame:IsShown() and self.RefreshSettings then self:RefreshSettings() end
@@ -405,14 +434,14 @@ local function buildDetails()
   d.foot = bar(d, 56, 14, 'bottom')
 
   d.blockedBy = text(d, 11, C.sub, 'RIGHT'); d.blockedBy:SetWidth(320)
-  d.detHead = text(d, 11, C.sub); d.detHead:SetText('Details')
+  d.detHead = text(d, 11, C.sub); d.detHead:SetText(L['Details'])
   d.grid = detailGrid(d, 392)
   d.lines = {}
   d.msgHead = text(d, 11, C.sub)
-  d.msgTime = text(d, 11, C.sub, 'RIGHT'); d.msgTime:SetText('server time')
+  d.msgTime = text(d, 11, C.sub, 'RIGHT'); d.msgTime:SetText(L['server time'])
   d.msgs = CreateFrame('ScrollingMessageFrame', nil, d)
   d.msgs:SetSize(376, 120)
-  d.msgs:SetFont(FONT, 12, ''); d.msgs:SetJustifyH('LEFT'); d.msgs:SetFading(false)
+  d.msgs:SetFont(BL.font, 12, ''); d.msgs:SetJustifyH('LEFT'); d.msgs:SetFading(false)
 
   d.msgs:SetMaxLines(20); d.msgs:SetInsertMode('TOP')
   if d.msgs.SetSpacing then d.msgs:SetSpacing(4) end
@@ -481,9 +510,9 @@ function BL:ShowDetails(e)
   d.avatar:SetPlayer(e.name, e.class)
   d.name:SetText(e.name); d.name:SetTextColor(classColor(e.class))
   if e.status == 'active' then
-    d.info:SetText(e.days == 0 and 'Permanent' or (self:DurationText(e.days) .. ' · ' .. self:LeftText(e) .. ' left'))
+    d.info:SetText(e.days == 0 and L['Permanent'] or (self:DurationText(e.days) .. ' · ' .. (e.expiresAt and e.expiresAt <= time() and L['ending'] or (L['%s left']):format(self:LeftText(e)))))
   else
-    d.info:SetText((e.endReason == 'released' and 'Released ' or 'Expired ') .. self:DateText(e.endedAt) .. ' · had ' .. self:DurationText(e.days))
+    d.info:SetText((e.endReason == 'released' and L['Released %s · had %s'] or L['Ended %s · had %s']):format(self:DateText(e.endedAt), self:DurationText(e.days)))
   end
 
   local y = -80
@@ -492,7 +521,7 @@ function BL:ShowDetails(e)
   d.blockedBy:SetText(self:BlockedByText(ctx))
   y = y - 18
   d.grid:ClearAllPoints(); d.grid:SetPoint('TOPLEFT', 14, y)
-  d.detHead:SetText('Block type: |cffebebf2' .. self:BlockType(ctx) .. '|r')
+  d.detHead:SetText((L['Block type: %s']):format('|cffebebf2' .. L[self:BlockType(ctx)] .. '|r'))
   d.grid:SetRows(self:DetailRows(ctx, e))
   y = y - d.grid:GetHeight() - 12
 
@@ -501,29 +530,30 @@ function BL:ShowDetails(e)
   local function add(str, color, size)
     n = n + 1
     local fs = line(d, n)
-    fs:SetFont(FONT, size or 12, ''); fs:SetTextColor(unpack(color or C.text)); fs:SetText(str)
+    fs:SetFont(BL.font, size or 12, ''); fs:SetTextColor(unpack(color or C.text)); fs:SetText(str)
     fs:ClearAllPoints(); fs:SetPoint('TOPLEFT', 14, y)
     y = y - (size or 12) - 6
   end
   local group = self:SharedGroup(ctx, e.name)
   if group and #group > 1 then
-    add('Group at the time', C.sub, 11)
+    add(L['Group at the time'] .. (ctx.youGone == 'disbanded' and ('  |cffff4040' .. L['disbanded'] .. '|r') or ''), C.sub, 11)
     for i, m in ipairs(group) do
-      if i > 5 then add('and ' .. (#group - 5) .. ' more', C.sub); break end
+      if i > 5 then add((L['and %d more']):format(#group - 5), C.sub); break end
       local r, g, b = classColor(m.class)
       local hex = ('|cff%02x%02x%02x'):format(r * 255, g * 255, b * 255)
-      -- Name in its class color, then class and role; "left" in red on whoever had already left,
+      -- Name in its class color, then class and role; "left" in red on whoever had already left
+      -- ("kicked" on you, if you were removed from the group),
       -- "offline" or "AFK" in gray on whoever was still in the group but not there.
       local class = m.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[m.class]
-      local about = class and m.role and (class .. ' · ' .. m.role) or class or m.role
-      local left = ctx.leftGroup and m.name:lower() == e.name:lower()
-      add(hex .. m.name .. '|r' .. (m.you and ' (you)' or '') .. (about and ('  |cffa3a3ad' .. about .. '|r') or '')
-        .. (left and '  |cffff4040left|r' or (m.away and ('  |cff8a8a96' .. m.away .. '|r')) or ''))
+      local about = class and m.role and (class .. ' · ' .. L[m.role]) or class or m.role and L[m.role]
+      local gone = m.you and ctx.youGone ~= 'disbanded' and ctx.youGone or (ctx.leftGroup and m.name:lower() == e.name:lower() and 'left')
+      add(hex .. m.name .. '|r' .. (m.you and (' (' .. L['you'] .. ')') or '') .. (about and ('  |cffa3a3ad' .. about .. '|r') or '')
+        .. (gone and ('  |cffff4040' .. L[gone] .. '|r') or (m.away and ('  |cff8a8a96' .. L[m.away] .. '|r')) or ''))
     end
     y = y - 6
   end
   if e.prev and #e.prev > 0 then
-    add(('Offense #%d. Before:'):format(e.offense or 1), C.warn, 11)
+    add((L['Offense #%d. Before:']):format(e.offense or 1), C.warn, 11)
     for i, p in ipairs(e.prev) do
       if i > 2 then break end
       add(('%s · %s · %s'):format(self:DateText(p.addedAt), self:DurationText(p.days or 0), p.where or ''), C.sub)
@@ -532,7 +562,7 @@ function BL:ShowDetails(e)
   end
 
   d.msgHead:ClearAllPoints(); d.msgHead:SetPoint('TOPLEFT', 14, y)
-  d.msgHead:SetText(('Last %d messages'):format(self.MESSAGES_KEPT))
+  d.msgHead:SetText((L['Last %d messages']):format(self.MESSAGES_KEPT))
   d.msgTime:ClearAllPoints(); d.msgTime:SetPoint('TOPRIGHT', -14, y)
   y = y - 18 - 6
   d.msgs:ClearAllPoints(); d.msgs:SetPoint('TOPLEFT', 22, y)
@@ -540,22 +570,22 @@ function BL:ShowDetails(e)
   if e.messages and #e.messages > 0 then
     for _, m in ipairs(e.messages) do
 
-      d.msgs:AddMessage(('|cff8a8a96[%s]|r |cff7fd8fb[%s]|r %s'):format(m.st or date('%H:%M', m.t or 0), m.ch or '?', m.msg or ''), C.text[1], C.text[2], C.text[3])
+      d.msgs:AddMessage(('|cff8a8a96[%s]|r |cff7fd8fb[%s]|r %s'):format(m.st or date('%H:%M', m.t or 0), m.ch and L[m.ch] or '?', m.msg or ''), C.text[1], C.text[2], C.text[3])
     end
   else
-    d.msgs:AddMessage('Nothing they wrote was seen before the block.', C.sub[1], C.sub[2], C.sub[3])
+    d.msgs:AddMessage(L['Nothing they wrote was seen before the block.'], C.sub[1], C.sub[2], C.sub[3])
   end
   y = y - d.msgs:GetHeight() - 6
 
   if e.status == 'active' then
-    d.btnA:SetLabel('Change duration'); d.btnA:SetStyle('ghost')
+    d.btnA:SetLabel(L['Change duration']); d.btnA:SetStyle('ghost')
     d.btnA:SetScript('OnClick', function(b) showDurationMenu(b, e) end)
-    d.btnB:SetLabel('Release now'); d.btnB:SetStyle('good')
+    d.btnB:SetLabel(L['Release now']); d.btnB:SetStyle('good')
     d.btnB:SetScript('OnClick', function() BL:Release(e) end)
   else
-    d.btnA:SetLabel('Block again'); d.btnA:SetStyle('ghost')
+    d.btnA:SetLabel(L['Block again']); d.btnA:SetStyle('ghost')
     d.btnA:SetScript('OnClick', function() BL:RequestAdd(e.name) end)
-    d.btnB:SetLabel('Delete now'); d.btnB:SetStyle('danger')
+    d.btnB:SetLabel(L['Delete now']); d.btnB:SetStyle('danger')
     d.btnB:SetScript('OnClick', function() BL:Delete(e); d:Hide() end)
   end
   d:SetHeight(-y + 12 + 56)
@@ -578,7 +608,7 @@ local function buildAdd()
   a.name = text(head, 16); a.name:SetPoint('TOPLEFT', a.avatar, 'TOPRIGHT', 12, -2)
   a.sub = text(head, 12, C.sub); a.sub:SetPoint('BOTTOMLEFT', a.avatar, 'BOTTOMRIGHT', 12, 2)
 
-  local how = text(a, 12, C.sub); how:SetPoint('TOPLEFT', 16, -80); how:SetText('How long?')
+  local how = text(a, 12, C.sub); how:SetPoint('TOPLEFT', 16, -80); how:SetText(L['How long?'])
   local labels = {}
   for i, days in ipairs(BL.LADDER) do labels[i] = BL:DurationText(days) end
   local seg = segmented(a, labels, 88, 30, 4); seg:SetPoint('TOPLEFT', 14, -98)
@@ -588,12 +618,12 @@ local function buildAdd()
     b:SetScript('OnClick', function(self) a.days = self.days; BL:RefreshAddSegs() end)
   end
 
-  a.det = text(a, 12, C.sub); a.det:SetPoint('TOPLEFT', 16, -150); a.det:SetText('Details')
+  a.det = text(a, 12, C.sub); a.det:SetPoint('TOPLEFT', 16, -150); a.det:SetText(L['Details'])
   a.grid = detailGrid(a, 408); a.grid:SetPoint('TOPLEFT', 16, -168)
 
-  a.cancel = button(a, 90, 32, 'Cancel', 'ghost'); a.cancel:SetPoint('BOTTOMRIGHT', -124, 16)
+  a.cancel = button(a, 90, 32, L['Cancel'], 'ghost'); a.cancel:SetPoint('BOTTOMRIGHT', -124, 16)
   a.cancel:SetScript('OnClick', function() a:Hide() end)
-  a.block = button(a, 100, 32, 'Block', 'danger'); a.block:SetPoint('BOTTOMRIGHT', -16, 16)
+  a.block = button(a, 100, 32, L['Block'], 'danger'); a.block:SetPoint('BOTTOMRIGHT', -16, 16)
   a.block:SetScript('OnClick', function()
     BL:Add(a.full, a.unit, a.days, a.source, a.ctx)
     a:Hide()
@@ -609,8 +639,8 @@ function BL:RefreshAddSegs()
     if a.repeatOffense and b.days ~= a.days then b.label:SetTextColor(0.35, 0.35, 0.4) end
     b:SetEnabled(not a.repeatOffense)
   end
-  a.block:SetLabel(a.repeatOffense and ('Block ' .. self:DurationText(a.days)) or 'Block')
   a.block:SetWidth(a.repeatOffense and 130 or 100)
+  a.block:SetLabel(a.repeatOffense and (L['Block'] .. ' ' .. self:DurationText(a.days)) or L['Block'])
 end
 
 function BL:RefreshAddDetails(ctx)
@@ -623,12 +653,12 @@ end
 
 function BL:RequestAdd(name, unit, source)
   local full = self:FullName(name)
-  if not full then self:Print('Usage: /vt add Name-Realm (or target someone and use /vt add).'); return end
-  if self:IsBlocked(full) then self:Print(full .. ' is already on your BlackList.'); return end
+  if not full then self:Print(L['Usage: /vt add Name-Realm (or target someone and use /vt add).']); return end
+  if self:IsBlocked(full) then self:Print((L['%s is already on your BlackList.']):format(full)); return end
   unit = unit or self:FindUnit(full)
   if unit then full = self:UnitFullName(unit) or full end
   if full:lower() == (self:MyFullName() or ''):lower() then
-    self:ShowToast(full, "Can't add yourself", "You can't put your own character on it")
+    self:ShowToast(full, L["Can't add yourself"], L["You can't put your own character on it"])
     return
   end
   if self.settings.quickBlock then self:Add(full, unit, nil, source); return end
@@ -645,11 +675,11 @@ function BL:RequestAdd(name, unit, source)
   a.avatar:SetPlayer(full, class)
   a.name:SetText(full); a.name:SetTextColor(classColor(class))
   if a.repeatOffense then
-    a.sub:SetText(('|cffffb84dRepeat offender · offense #%d|r · last time %s'):format(offense, self:DurationText(old.days)))
+    a.sub:SetText('|cffffb84d' .. (L['Repeat offender · offense #%d']):format(offense) .. '|r · ' .. (L['last time %s']):format(self:DurationText(old.days)))
   else
-    a.sub:SetText('Add to BlackList')
+    a.sub:SetText(L['Add to BlackList'])
   end
-  a.det:SetText('Block type: |cffebebf2' .. self:BlockType(ctx) .. '|r')
+  a.det:SetText((L['Block type: %s']):format('|cffebebf2' .. L[self:BlockType(ctx)] .. '|r'))
   a.grid:SetRows(self:DetailRows(ctx))
   a:SetHeight(168 + a.grid:GetHeight() + 64)
   self:RefreshAddSegs()
@@ -663,7 +693,10 @@ StaticPopupDialogs.BLACKLIST_ADD_NAME = {
   OnAccept = function(self) BL:RequestAdd(self.editBox:GetText()) end,
   EditBoxOnEnterPressed = function(self) BL:RequestAdd(self:GetText()); self:GetParent():Hide() end,
   EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
-  OnShow = function(self) self.editBox:SetText(''); self.editBox:SetFocus() end,
+  OnShow = function(self)
+    self.text:SetText(L['Add to BlackList\nName-Realm (the realm can be left out for your own realm):'])
+    self.editBox:SetText(''); self.editBox:SetFocus()
+  end,
 }
 
 local function buildToast()
@@ -707,10 +740,10 @@ local function installMenu()
     if not full or full:lower() == (BL:MyFullName() or ''):lower() then return end
     local label, action
     if BL:IsBlocked(full) then
-      label = '|cffff5a5aOn your BlackList|r'
+      label = '|cffff5a5a' .. L['On your BlackList'] .. '|r'
       action = function() BL.warming = nil; BL.frame:SetAlpha(1); BL.frame:Show(); BL.frame:Raise(); BL:Refresh(); BL:ShowDetails(BL:Get(full)) end
     else
-      label = 'Add to BlackList'
+      label = L['Add to BlackList']
 
       local source = (dropdownMenu and (dropdownMenu.lineID or dropdownMenu.chatType)) and 'chat' or (unit and 'target' or 'menu')
       action = function() BL:RequestAdd(full, unit, source) end
@@ -779,9 +812,9 @@ local function buildMinimap()
   b:SetScript('OnDragStop', function(self) self:SetScript('OnUpdate', nil) end)
   b:SetScript('OnEnter', function(self)
     GameTooltip:SetOwner(self, 'ANCHOR_LEFT'); GameTooltip:SetText('Vetted')
-    GameTooltip:AddLine('Left-click: open Vetted', 1, 1, 1)
-    GameTooltip:AddLine('Right-click: settings', 1, 1, 1)
-    GameTooltip:AddLine('Drag: move around the minimap', 0.6, 0.8, 0.9)
+    GameTooltip:AddLine(L['Left-click: open Vetted'], 1, 1, 1)
+    GameTooltip:AddLine(L['Right-click: settings'], 1, 1, 1)
+    GameTooltip:AddLine(L['Drag: move around the minimap'], 0.6, 0.8, 0.9)
     GameTooltip:Show()
   end)
   b:SetScript('OnLeave', function() GameTooltip:Hide() end)

@@ -1,4 +1,5 @@
 local ADDON, BL = ...
+local L = BL.L
 
 -- Mythic+ stars: how many chests a player gets compared with what is normal for the level, from
 -- Data/Keys.lua (built by tools/build_keys.py from the Tauri API). Shown in the group finder, on
@@ -165,12 +166,15 @@ function BL:BestText(b)
   return '+' .. b.level .. sep .. chests(b.chests)
 end
 
+-- A dungeon of the data: { map, English name }.
+local function dungeonName(dg) return BL:DungeonName(dg[2], dg[1]) end
+
 local function newText(r)
-  return ('New · %d %s'):format(r.keys, r.keys == 1 and 'key' or 'keys')
+  return L['New'] .. ' · ' .. BL.Amount(r.keys, '%d key', '%d keys')
 end
 
--- The dungeon an activity is for (index in the data), by name: English from the data, or the
--- game's own name for that dungeon.
+-- The dungeon an activity is for (index in the data): by its activity group, else by name (English
+-- from the data, or the game's own name for that dungeon).
 local byActivity = {}
 function BL:KeysDungeon(activityID)
   local d = data()
@@ -178,8 +182,12 @@ function BL:KeysDungeon(activityID)
   local hit = byActivity[activityID]
   if hit == nil then
     hit = false
-    local name = C_LFGList.GetActivityInfo and C_LFGList.GetActivityInfo(activityID)
-    if type(name) == 'string' then
+    local name, _, _, group
+    if C_LFGList.GetActivityInfo then name, _, _, group = C_LFGList.GetActivityInfo(activityID) end
+    local map = BL.MapOfGroup(group)
+    if map then
+      for i, dg in ipairs(d.dungeons) do if dg[1] == map then hit = i; break end end
+    elseif type(name) == 'string' then
       name = name:lower()
       for i, dg in ipairs(d.dungeons) do
         local loc = C_ChallengeMode and C_ChallengeMode.GetMapInfo and C_ChallengeMode.GetMapInfo(dg[1])
@@ -198,7 +206,7 @@ end
 function BL:KeysRowText(name, size)
   local r = self:Keys(name)
   if not r then return '' end
-  return r.stars and self:StarsText(r.stars, size) or (DIM .. 'New|r')
+  return r.stars and self:StarsText(r.stars, size) or (DIM .. L['New'] .. '|r')
 end
 
 -- The key level in a group title, the ways people write it: "+15", "M14", "m 8", "HoV+7",
@@ -232,17 +240,39 @@ local ABBR = {
 }
 BL.DUNGEON_ABBR = ABBR
 
--- Dungeon groups by difficulty, from the activity's name ("Maw of Souls (Heroic)"): 'keystone',
--- 'mythic', 'heroic' or 'normal', and the dungeon's name. Dungeons are the 5-player activities.
-local MODES = { ['Mythic Keystone'] = 'keystone', Mythic = 'mythic', Heroic = 'heroic', Normal = 'normal' }
+-- Dungeon groups by difficulty: 'keystone', 'mythic', 'heroic' or 'normal', and the dungeon's name.
+-- By the activity's id: its name ("Maw of Souls (Heroic)") changes with the client's language.
+local MODE_IDS = {
+  normal = '18 21-28 50-83 99 101-116 133-139 155-160 363 395 417 425-434',
+  heroic = '29-36 84-98 100 117-132 140-144 146-154 163-171 364 396 418 435-444 470 472 474 484',
+  mythic = '401-408 445-455 475 485',
+  keystone = '459-467 471 473 476 486',
+}
+local modeByID = {}
+for mode, ids in pairs(MODE_IDS) do
+  for from, to in ids:gmatch('(%d+)%-?(%d*)') do
+    for id = tonumber(from), tonumber(to) or tonumber(from) do modeByID[id] = mode end
+  end
+end
+-- Legion's dungeons by activity group: the keystone map and the English name (as in ABBR).
+local GROUPS = {
+  [112] = { 197, 'Eye of Azshara' }, [113] = { 198, 'Darkheart Thicket' }, [114] = { 200, 'Halls of Valor' },
+  [115] = { 206, "Neltharion's Lair" }, [117] = { 207, 'Vault of the Wardens' }, [118] = { 199, 'Black Rook Hold' },
+  [119] = { 208, 'Maw of Souls' }, [120] = { 210, 'Court of Stars' }, [121] = { 209, 'The Arcway' },
+  [127] = { 227, 'Lower Karazhan' }, [128] = { 234, 'Upper Karazhan' },
+  [129] = { 233, 'Cathedral of Eternal Night' }, [133] = { 239, 'Seat of the Triumvirate' },
+}
 local MODE_TAG = { mythic = 'Mythic', heroic = 'HC', normal = 'Normal' }
 local function dungeonMode(activityID)
-  if not activityID then return nil end
-  local name, _, _, _, _, _, _, maxPlayers = C_LFGList.GetActivityInfo(activityID)
-  if type(name) ~= 'string' or maxPlayers ~= 5 then return nil end
-  local dungeon, mode = name:match('^(.-)%s*%((.-)%)%s*$')
-  return MODES[mode], dungeon
+  local mode = activityID and modeByID[activityID]
+  if not mode then return nil end
+  local name, _, _, group = C_LFGList.GetActivityInfo(activityID)
+  if type(name) ~= 'string' then return nil end
+  if GROUPS[group] then return mode, GROUPS[group][2] end
+  return mode, name:match('^(.-)%s*%b()%s*$') or (group and C_LFGList.GetActivityGroupInfo and C_LFGList.GetActivityGroupInfo(group)) or name
 end
+BL.DungeonMode = dungeonMode
+function BL.MapOfGroup(group) return GROUPS[group] and GROUPS[group][1] end
 
 -- "CoS +15" (or "+9/10" for a range): the dungeon and the level read from the title, or the
 -- dungeon alone when the title has no level.
@@ -275,7 +305,7 @@ function BL:KeysHover(tooltip, name, dungeon)
   if not self:KeysTooltip(tooltip, name, dungeon, mode) then hover = nil; return end
   hover = { tooltip = tooltip, owner = tooltip:GetOwner(), name = name, dungeon = dungeon, start = start }
   if mode == 'line' then
-    tooltip:AddLine('Hold Shift for more', 0.55, 0.55, 0.6)
+    tooltip:AddLine(L['Hold Shift for more'], 0.55, 0.55, 0.6)
     tooltip:Show()
   end
 end
@@ -329,29 +359,29 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
   local CHEST_COLOR = { [0] = 'ff6b6b', 'ffffff', '1eff00', 'ffc94d' }
   local function chestsText(avg, fmt)
     local c = math.max(0, math.min(3, math.floor(avg + 0.5)))
-    return ('|cff%s%s|r'):format(CHEST_COLOR[c], c == 0 and 'mostly out of time' or fmt:format(c))
+    return ('|cff%s%s|r'):format(CHEST_COLOR[c], c == 0 and L['mostly out of time'] or fmt:format(c))
   end
 
   -- The summary. Performance: the stars, how they play now.
-  tooltip:AddDoubleLine(self:StarsText(r.stars, 16), ('%s: %.1f'):format(self.KEYS_LABEL, r.stars), 1, 1, 1, 0.92, 0.92, 0.95)
+  tooltip:AddDoubleLine(self:StarsText(r.stars, 16), ('%s: %.1f'):format(L[self.KEYS_LABEL], r.stars), 1, 1, 1, 0.92, 0.92, 0.95)
   -- The season: league and score (and place, in the top league).
   local k = rankOf(r)
   local cr, cg, cb = k.color:match('(%d+):(%d+):(%d+)')
-  local league = r.number and ('%s · Rank #%d'):format(k.name, r.number) or k.name
-  tooltip:AddDoubleLine(league, ('Score: %d'):format(r.score), cr / 255, cg / 255, cb / 255, cr / 255, cg / 255, cb / 255)
+  local league = r.number and (L['%s · Rank #%d']):format(k.name, r.number) or k.name
+  tooltip:AddDoubleLine(league, (L['Score: %d']):format(r.score), cr / 255, cg / 255, cb / 255, cr / 255, cg / 255, cb / 255)
   local leagueLine = tooltip:NumLines()
   -- Their last keys: how many they time and their chests. (What the server gets in the same keys,
   -- r.normal, only feeds the stars: rounded it is +2 for nearly everyone.)
-  tooltip:AddLine(('Last %d keys'):format(math.min(r.keys, WINDOW)), 0.82, 0.82, 0.86)
-  tooltip:AddDoubleLine(('Timed: %d%%'):format(r.pct), chestsText(r.chests, '+%d chest player'), 0.92, 0.92, 0.95, 0.92, 0.92, 0.95)
+  tooltip:AddLine((L['Last %d keys']):format(math.min(r.keys, WINDOW)), 0.82, 0.82, 0.86)
+  tooltip:AddDoubleLine((L['Timed: %d%%']):format(r.pct), chestsText(r.chests, L['+%d chest player']), 0.92, 0.92, 0.95, 0.92, 0.92, 0.95)
   -- The group's dungeon (looking for a group, accepting applicants): their best key in it, under
   -- its own label with the week's affix, which only exists from +10.
   local best = self:KeysBest(r)
   if dungeon and d.dungeons[dungeon] then
     tooltip:AddLine(' ')
     local b = best[dungeon]
-    tooltip:AddDoubleLine('Best for this dungeon:', b and b.level >= 10 and weekText(self:KeysWeek()) or '', 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
-    tooltip:AddDoubleLine(d.dungeons[dungeon][2], self:BestText(b), 0.5, 0.85, 0.98, 1, 1, 1)
+    tooltip:AddDoubleLine(L['Best for this dungeon:'], b and b.level >= 10 and weekText(self:KeysWeek()) or '', 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
+    tooltip:AddDoubleLine(dungeonName(d.dungeons[dungeon]), self:BestText(b), 0.5, 0.85, 0.98, 1, 1, 1)
   end
   if not full then tooltip:Show(); self:TipFx(tooltip, leagueLine, k); return true end
 
@@ -362,10 +392,10 @@ function BL:KeysTooltip(tooltip, name, dungeon, mode)
     if i ~= dungeon and best[i] and best[i].level >= 10 then high = true end
   end
   local week = high and self:KeysWeek()
-  tooltip:AddDoubleLine(week and 'Best for:' or 'Best by dungeon', weekText(week), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
+  tooltip:AddDoubleLine(week and L['Best for:'] or L['Best by dungeon'], weekText(week), 0.82, 0.82, 0.86, 0.92, 0.92, 0.95)
   for i, dg in ipairs(d.dungeons) do
     if i ~= dungeon then
-      tooltip:AddDoubleLine(dg[2], self:BestText(best[i]), 0.79, 0.79, 0.83, 1, 1, 1)
+      tooltip:AddDoubleLine(dungeonName(dg), self:BestText(best[i]), 0.79, 0.79, 0.83, 1, 1, 1)
     end
   end
   tooltip:Show()
@@ -824,8 +854,8 @@ local askSeen = {}
 local function recordTitle(activityID, title, ilvl, resultID)
   local t = VettedDB and VettedDB.titles
   if not t or not t.on or not title or title == '' then return end
-  local full = activityID and C_LFGList.GetActivityInfo(activityID)
-  if not full or not full:find('Mythic Keystone', 1, true) then return end
+  local mode, dungeon = dungeonMode(activityID)
+  if mode ~= 'keystone' then return end
   local level = BL:TitleLevel(title)
   if level and ilvl and ilvl > 0 and resultID and not askSeen[resultID] then
     askSeen[resultID] = true
@@ -834,7 +864,7 @@ local function recordTitle(activityID, title, ilvl, resultID)
     t.asks[k] = (t.asks[k] or 0) + 1
   end
   if t.list[title] or t.n >= TITLES_MAX then return end
-  t.list[title] = (full:gsub('%s*%(Mythic Keystone%)', ''))
+  t.list[title] = dungeon
   t.n = t.n + 1
 end
 
@@ -1056,7 +1086,7 @@ local function staleWarning()
   if not BL.settings.staleWarn or not d or not d.updated then return end
   local age = time() - d.updated
   if age > STALE then
-    BL:Print(('the Mythic+ data is %d days old. Run "Vetted Updater" in the addon folder to update it.'):format(math.floor(age / 86400)))
+    BL:Print((L['the Mythic+ data is %d days old. Run "Vetted Updater" in the addon folder to update it.']):format(math.floor(age / 86400)))
   end
 end
 
@@ -1080,25 +1110,39 @@ function BL:InstallKeys()
     end)
   end
   -- Friends list (in-game friends; Battle.net friends are skipped): stars at the right of each
-  -- row with the league under them, and the summary beside the friend's tooltip on hover.
+  -- row with the league under them, and on hover the summary in one tooltip with what the game's says.
   local function friendName(row)
     if row.buttonType == FRIENDS_BUTTON_TYPE_WOW and row.id then return (GetFriendInfo(row.id)) end
   end
+  -- What the game's friend tooltip says (level and class, zone, note), top to bottom.
+  local function friendLines(name)
+    local lines = {}
+    for _, r in ipairs({ FriendsTooltip:GetRegions() }) do
+      local t = r:GetObjectType() == 'FontString' and r:IsShown() and r:GetText()
+      if t and t ~= '' and t ~= name then lines[#lines + 1] = { text = t, top = r:GetTop() or 0, color = { r:GetTextColor() } } end
+    end
+    table.sort(lines, function(a, b) return a.top > b.top end)
+    return lines
+  end
   local function friendEnter(row)
+    if FriendsTooltip then FriendsTooltip:SetAlpha(1) end
     if not BL.settings.keysFriends then return end
     local name = friendName(row)
     if not name or not BL:Keys(name) then return end
     local beside = FriendsTooltip and FriendsTooltip:IsShown() and FriendsTooltip
     if beside then
       GameTooltip:SetOwner(beside, 'ANCHOR_NONE')
-      GameTooltip:SetPoint('TOPLEFT', beside, 'BOTTOMLEFT', 0, -2)
+      GameTooltip:SetPoint('TOPLEFT', beside, 'TOPLEFT')
+      beside:SetAlpha(0) -- ours takes its place, with its lines
     else
       GameTooltip:SetOwner(row, 'ANCHOR_RIGHT')
     end
     GameTooltip:SetText(name)
+    for _, l in ipairs(beside and friendLines(name) or {}) do GameTooltip:AddLine(l.text, l.color[1], l.color[2], l.color[3], true) end
     BL:KeysHover(GameTooltip, name, nil)
   end
   local function friendLeave(row)
+    if FriendsTooltip then FriendsTooltip:SetAlpha(1) end
     if GameTooltip:IsOwned(row) or (FriendsTooltip and GameTooltip:IsOwned(FriendsTooltip)) then GameTooltip:Hide() end
   end
   if FriendsFrame_UpdateFriendButton then
@@ -1152,7 +1196,7 @@ function BL:InstallKeys()
       BL:KeysHover(tooltip, name, nil)
     elseif data() and UnitLevel(unit) == (GetMaxPlayerLevel and GetMaxPlayerLevel() or 110) then
       -- Not in the data: say so, or it looks as if the option did nothing.
-      tooltip:AddLine('No Mythic+ keys this season', 0.82, 0.82, 0.86)
+      tooltip:AddLine(L['No Mythic+ keys this season'], 0.82, 0.82, 0.86)
       tooltip:Show()
     end
   end)

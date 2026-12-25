@@ -1,4 +1,5 @@
 local ADDON, BL = ...
+local L = BL.L
 
 local KEEP_STEPS = { 30, 60, 90, 180 }
 
@@ -16,7 +17,7 @@ local MYTHIC_SECTIONS = { 'Players', 'Group finder', 'Item level' }
 local MYTHIC_TOGGLES = {
   { -- Players: what you see on them.
     { key = 'keysLFG', label = 'Mythic+ stars in Premade Groups', sub = 'Stars, league and best keys of applicants and leaders' },
-    { key = 'keysWorld', label = 'Mythic+ stars on player tooltips', sub = 'Off by default' },
+    { key = 'keysWorld', label = 'Mythic+ stars on player tooltips', sub = 'On anyone you hover in the world' },
     { key = 'keysFriends', label = 'Mythic+ on the friends list', sub = 'Stars and league on each friend, the summary on hover' },
     { key = 'keysFull', label = 'Full details on tooltips', sub = 'Best key of every dungeon. Off: a short summary, hold Shift for all' },
     { header = 'League effects' },
@@ -134,17 +135,17 @@ local function addToggles(f, page, list, y)
         line:SetPoint('TOPLEFT', 16, y); line:SetPoint('TOPRIGHT', -16, y)
         y = y - 12
       end
-      local h = BL.Text(page, 13, { 1, 1, 1 }); h:SetPoint('TOPLEFT', 16, y - 2); h:SetText(t.header)
+      local h = BL.Text(page, 13, { 1, 1, 1 }); h:SetPoint('TOPLEFT', 16, y - 2); h:SetText(L[t.header])
       if t.sub then
-        local sub = BL.Text(page, 12, C.sub); sub:SetPoint('TOPRIGHT', -16, y - 2); sub:SetText(t.sub)
+        local sub = BL.Text(page, 12, C.sub); sub:SetPoint('TOPRIGHT', -16, y - 2); sub:SetText(L[t.sub])
       end
       y = y - 26
     elseif t.tier then
-      local label = BL.Text(page, 14); label:SetPoint('TOPLEFT', 32, y); label:SetText(t.label)
+      local label = BL.Text(page, 14); label:SetPoint('TOPLEFT', 32, y); label:SetText(L[t.label])
       local box = CreateFrame('EditBox', nil, page)
       box:SetSize(64, 24); box:SetPoint('TOPRIGHT', -16, y + 4)
       box.bg = BL.Round(box, 6, 'BACKGROUND', 0); box.bg:SetColor(unpack(C.input))
-      box:SetFont(STANDARD_TEXT_FONT, 13, ''); box:SetTextColor(unpack(C.text))
+      box:SetFont(BL.font, 13, ''); box:SetTextColor(unpack(C.text))
       box:SetJustifyH('CENTER'); box:SetNumeric(true); box:SetMaxLetters(4); box:SetAutoFocus(false)
       box.tier = t.tier
       local function save(self)
@@ -163,12 +164,13 @@ local function addToggles(f, page, list, y)
       -- line instead of running under it.
       local room = page:GetWidth() - 16 - 16 - 36 - 14
       local label = BL.Text(page, 14); label:SetPoint('TOPLEFT', 16, y); label:SetWidth(room)
-      label:SetText(t.label)
-      local extra = 0
+      label:SetWordWrap(true); label:SetText(L[t.label])
+      -- A long label can take two lines too.
+      local extra = math.max(0, math.ceil(label:GetStringHeight() or 0) - 17)
       if t.sub then
         local sub = BL.Text(page, 12, C.sub); sub:SetPoint('TOPLEFT', label, 'BOTTOMLEFT', 0, -3)
-        sub:SetWidth(room); sub:SetWordWrap(true); sub:SetText(t.sub)
-        extra = math.max(0, math.ceil(sub:GetStringHeight() or 0) - 14)
+        sub:SetWidth(room); sub:SetWordWrap(true); sub:SetText(L[t.sub])
+        extra = extra + math.max(0, math.ceil(sub:GetStringHeight() or 0) - 14)
       end
       local s = switch(page); s:SetPoint('TOPRIGHT', -16, y + 1); s.key = t.key
       s:SetScript('OnClick', function(btn)
@@ -187,6 +189,12 @@ local function addToggles(f, page, list, y)
   return y
 end
 
+StaticPopupDialogs.VETTED_LANGUAGE = {
+  text = '', button1 = ACCEPT, button2 = CANCEL, timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+  OnShow = function(self) self.text:SetText(L['The new language shows after reloading. Reload now?']) end,
+  OnAccept = function() ReloadUI() end,
+}
+
 function BL:BuildSettings()
   local C = self.COLORS
   local f = CreateFrame('Frame', 'VettedSettings', UIParent)
@@ -199,7 +207,7 @@ function BL:BuildSettings()
   f:SetScript('OnDragStart', f.StartMoving); f:SetScript('OnDragStop', f.StopMovingOrSizing)
 
   local head = self.Bar(f, 48, 14)
-  local title = self.Text(head, 15); title:SetPoint('LEFT', 16, 0); title:SetText('Settings')
+  local title = self.Text(head, 15); title:SetPoint('LEFT', 16, 0); title:SetText(L['Settings'])
   local close = self.CloseButton(head, function() f:Hide() end); close:SetPoint('RIGHT', -10, 0)
   f.switches = {}
   -- The minimap button, for the whole addon: in the title bar.
@@ -210,19 +218,55 @@ function BL:BuildSettings()
     BL:RefreshSettings()
   end)
   f.switches[1] = mm
-  local ml = self.Text(head, 12, C.sub); ml:SetPoint('RIGHT', mm, 'LEFT', -8, 0); ml:SetText('Minimap button')
+  local ml = self.Text(head, 12, C.sub); ml:SetPoint('RIGHT', mm, 'LEFT', -8, 0); ml:SetText(L['Minimap button'])
 
   -- The signature, with the version (the one bug reports ask for), read from the toc.
   local version = GetAddOnMetadata and GetAddOnMetadata(ADDON, 'Version')
-  local sign = self.Text(f, 11, C.sub, 'CENTER'); sign:SetPoint('BOTTOM', 0, 11); sign:SetAlpha(0.8)
+  local sign = self.Text(f, 11, C.sub, 'RIGHT'); sign:SetPoint('BOTTOMRIGHT', -16, 11); sign:SetAlpha(0.8)
   sign:SetText(version and ('Vetted ' .. version .. ' · by sixthxz') or 'Vetted · by sixthxz')
 
-  local tabs = self.Segmented(f, { 'Mythic+', 'BlackList' }, 120, 26, 4); tabs:SetPoint('TOPLEFT', 14, -58)
+  -- The language, at the foot: a list to choose from. The windows are already drawn, so another
+  -- one shows after a reload.
+  local ll = self.Text(f, 12, C.sub); ll:SetPoint('BOTTOMLEFT', 16, 11); ll:SetText(L['Language'])
+  local pick = self.Button(f, 170, 22, '', 'input', 8); pick:SetPoint('LEFT', ll, 'RIGHT', 8, 0)
+  local arrow = pick:CreateTexture(nil, 'OVERLAY'); arrow:SetSize(12, 12); arrow:SetPoint('RIGHT', -6, -2)
+  arrow:SetTexture('Interface\\Buttons\\Arrow-Down-Up')
+  pick.pad = 34 -- room for the arrow on both sides, so the name stays centered
+  f.language = pick
+  local menu = CreateFrame('Frame', nil, f)
+  menu:SetFrameStrata('FULLSCREEN_DIALOG'); menu:EnableMouse(true); menu:Hide()
+  self.Panel(menu, 10)
+  menu:SetSize(178, #self.LANGUAGES * 26 + 8); menu:SetPoint('BOTTOMLEFT', pick, 'TOPLEFT', -4, 4)
+  menu.items = {}
+  for i, code in ipairs(self.LANGUAGES) do
+    local it = self.Button(menu, 170, 24, '', 'seg', 8); it:SetPoint('TOPLEFT', 4, -4 - (i - 1) * 26)
+    it.font = self:LanguageFont(code); it:SetLabel(self:LanguageName(code))
+    it:SetScript('OnClick', function()
+      menu:Hide()
+      if code == BL.settings.language then return end
+      BL.settings.language = code
+      BL:RefreshSettings()
+      StaticPopup_Show('VETTED_LANGUAGE')
+    end)
+    menu.items[i] = it
+  end
+  -- A click anywhere else closes the list.
+  local away = CreateFrame('Button', nil, menu)
+  away:SetFrameStrata('DIALOG'); away:SetFrameLevel(f:GetFrameLevel() + 50); away:SetAllPoints(UIParent)
+  away:SetScript('OnClick', function() menu:Hide() end)
+  pick:SetScript('OnClick', function()
+    for i, it in ipairs(menu.items) do it:SetStyle(BL.LANGUAGES[i] == BL.settings.language and 'current' or 'seg') end
+    menu:SetShown(not menu:IsShown())
+  end)
+  f:HookScript('OnHide', function() menu:Hide() end)
+  f.languageMenu = menu
+
+  local tabs = self.Segmented(f, { L['Mythic+'], 'BlackList' }, 120, 26, 4); tabs:SetPoint('TOPLEFT', 14, -58)
   f.tabs = tabs.buttons
 
   -- BlackList tab.
   local p1 = scrollPage(f)
-  local dl = self.Text(p1, 12, C.sub); dl:SetPoint('TOPLEFT', 16, -TOP); dl:SetText('Default block duration')
+  local dl = self.Text(p1, 12, C.sub); dl:SetPoint('TOPLEFT', 16, -TOP); dl:SetText(L['Default block duration'])
   local labels = {}
   for i, days in ipairs(self.LADDER) do labels[i] = self:DurationText(days) end
   local seg = self.Segmented(p1, labels, 88, 28, 4); seg:SetPoint('TOPLEFT', 14, -TOP - 18)
@@ -232,7 +276,7 @@ function BL:BuildSettings()
     b:SetScript('OnClick', function(btn) BL.settings.defaultDays = btn.days; BL:RefreshSettings() end)
   end
   local y = addToggles(f, p1, BLOCK_TOGGLES, -TOP - 72)
-  local kl = self.Text(p1, 14); kl:SetPoint('TOPLEFT', 16, y - 10); kl:SetText('Delete from Expired after')
+  local kl = self.Text(p1, 14); kl:SetPoint('TOPLEFT', 16, y - 10); kl:SetText(L['Delete from Expired after'])
   f.keep = self.Button(p1, 96, 30, '', 'input'); f.keep:SetPoint('TOPRIGHT', -16, y - 2)
   f.keep:SetScript('OnClick', function()
     local cur, nextVal = BL.settings.expiredKeepDays, KEEP_STEPS[1]
@@ -243,7 +287,9 @@ function BL:BuildSettings()
   p1:SetHeight(-(y - 52))
 
   -- Mythic+ tab: its sections, each a page of its own.
-  local secs = self.Segmented(f, MYTHIC_SECTIONS, 132, 24, 4); secs:SetPoint('TOPLEFT', 14, -96)
+  local names = {}
+  for i, name in ipairs(MYTHIC_SECTIONS) do names[i] = L[name] end
+  local secs = self.Segmented(f, names, 132, 24, 4); secs:SetPoint('TOPLEFT', 14, -96)
   f.secBar, f.secs = secs, secs.buttons
   f.mythic = {}
   for i, list in ipairs(MYTHIC_TOGGLES) do
@@ -278,7 +324,9 @@ function BL:RefreshSettings()
     if not box:HasFocus() then box:SetText(tostring(self.settings.ilvlTiers[box.tier] or 0)) end
     box:SetAlpha(self.settings.keyIlvl and 1 or 0.4)
   end
-  f.keep:SetLabel(self.settings.expiredKeepDays .. ' days')
+  f.keep:SetLabel(self.Amount(self.settings.expiredKeepDays, '%d day', '%d days'))
+  f.language.font = self:LanguageFont(self.settings.language)
+  f.language:SetLabel(self:LanguageName(self.settings.language))
 end
 
 -- tab: 'mythic' or 'blacklist'; the open one is kept when it is not given.

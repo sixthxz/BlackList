@@ -24,7 +24,12 @@ people you never want to play with again.
 - **List My Key.** First in Premade Groups: lists your keystone in one click, with the item level
   that fits its level. In a group you can list anyone's key, and keys whispered to you are offered
   for half an hour.
-- **Cleaner group finder.** Hide heroic or normal dungeon groups, and the categories you never use.
+- **Cleaner group finder.** It starts showing Mythic+ and mythic dungeon groups, and Legion raids.
+  Bring back heroic and normal dungeon groups, or any other category, in Settings > Mythic+ >
+  Group finder.
+- **Languages.** English, Spanish, Portuguese and Russian. It follows your game's language, or choose
+  one at the foot of Settings. Group titles and messages to your group are always in English, so
+  everyone can read them. It works in clients of any other language too, with its texts in English.
 
 The data comes from Tauri's Mythic+ records and is updated every hour (see *Updates* below).
 
@@ -50,8 +55,9 @@ you can't invite them by mistake.
 ### Privacy
 
 Vetted only remembers what players say in your group, in instances and to you, plus system lines
-about them (joined, left the group). It keeps at most 10 lines per player and forgets them after 30
-minutes. They are saved only when you block that player, as the reason for the block. Guild chat
+about them (joined, left the group). It keeps at most 10 lines per player, in memory only, and
+forgets them after 30 minutes or at any loading screen (relogging, `/reload`, entering or leaving an
+instance). They are saved only when you block that player, as the reason for the block. Guild chat
 and public channels are never kept.
 
 ## Install

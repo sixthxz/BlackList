@@ -1,4 +1,5 @@
 local ADDON, BL = ...
+local L = BL.L
 
 -- The Mythic+ and Guide sections of the main window. The BlackList section is built in UI.lua.
 
@@ -38,7 +39,7 @@ end
 local SAMPLE_REALM = 'Guide' -- no real realm: the example record can't be anyone's
 local SAMPLE = '41:96:91:24:20:1450:0:14.2/13.3/15.1/16.2/12.3/14.2/15.2/13.1/11.3'
 
-local function me() return UnitName('player') or 'You' end
+local function me() return UnitName('player') or L['You'] end
 
 local function hexOf(color)
   local r, g, b = color:match('(%d+):(%d+):(%d+)')
@@ -46,8 +47,8 @@ local function hexOf(color)
 end
 
 local function leagueText(i)
-  local L = BL.LEAGUES[i]
-  return '|cff' .. hexOf(L.color) .. (L.top and 'Top 200 #3' or L.name) .. '|r'
+  local lg = BL.LEAGUES[i]
+  return '|cff' .. hexOf(lg.color) .. (lg.top and 'Top 200 #3' or lg.name) .. '|r'
 end
 
 local RANGES = { 'top 200 players', '1400 and up', '1200 - 1399', '1000 - 1199', '706 - 999', '0 - 705' }
@@ -63,7 +64,7 @@ end
 local function sampleDungeon()
   local d = VettedKeys
   local first = d and d.dungeons and d.dungeons[4]
-  return first and first[2] or 'Halls of Valor'
+  return first and BL:DungeonName(first[2], first[1]) or L['Halls of Valor']
 end
 
 -- A group finder row: name (with its league's effect) and stars on top; dungeon, key level and
@@ -123,7 +124,7 @@ local DRAW = {}
 DRAW.welcome = function(area)
   groupRow(area, -185, 3, 4.1, 'HoV', 15)
   local note = BL.Text(area, 12, BL.COLORS.sub, 'CENTER'); note:SetPoint('TOP', 0, -235)
-  note:SetText('This is you, as others see you in the group finder.')
+  note:SetText(L['This is you, as others see you in the group finder.'])
 end
 
 DRAW.leagues = function(area)
@@ -132,7 +133,7 @@ DRAW.leagues = function(area)
     local r = CreateFrame('Frame', nil, area); r:SetSize(area:GetWidth() - 60, 26); r:SetPoint('TOPLEFT', 30, y)
     local name = r:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); name:SetPoint('LEFT', 8, 0); name:SetText(me())
     local lg = BL.Text(r, 13); lg:SetPoint('LEFT', 150, 0); lg:SetText(leagueText(i))
-    local range = BL.Text(r, 12, BL.COLORS.sub, 'RIGHT'); range:SetPoint('RIGHT', -8, 0); range:SetText(RANGES[i])
+    local range = BL.Text(r, 12, BL.COLORS.sub, 'RIGHT'); range:SetPoint('RIGHT', -8, 0); range:SetText(L[RANGES[i]])
     r.name = name; r.league = i
     area.rows = area.rows or {}; area.rows[#area.rows + 1] = r
   end
@@ -147,7 +148,7 @@ DRAW.stars = function(area)
     local y = -182 - (i - 1) * 32
     local st = area:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight'); st:SetPoint('TOPLEFT', 40, y)
     st:SetText(BL:StarsText(row[1], 18))
-    local t = BL.Text(area, 13, i == 3 and BL.COLORS.text or BL.COLORS.sub); t:SetPoint('LEFT', st, 'RIGHT', 16, 0); t:SetText(row[2])
+    local t = BL.Text(area, 13, i == 3 and BL.COLORS.text or BL.COLORS.sub); t:SetPoint('LEFT', st, 'RIGHT', 16, 0); t:SetText(L[row[2]])
   end
 end
 
@@ -170,13 +171,13 @@ DRAW.listkey = function(area)
   local bar = CreateFrame('Frame', nil, area); bar:SetSize(300, 34); bar:SetPoint('TOP', 0, -190)
   local bg = bar:CreateTexture(nil, 'BACKGROUND'); bg:SetAllPoints()
   if bg.SetAtlas and pcall(bg.SetAtlas, bg, 'groupfinder-button-dungeons') then else bg:SetColorTexture(0.25, 0.16, 0.08, 1) end
-  local label = bar:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); label:SetPoint('LEFT', 14, 0); label:SetText('List My Key')
+  local label = bar:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); label:SetPoint('LEFT', 14, 0); label:SetText(L['List My Key'])
   local icon = bar:CreateTexture(nil, 'OVERLAY'); icon:SetSize(22, 22); icon:SetPoint('RIGHT', -10, 0)
   icon:SetTexture('Interface\\Icons\\INV_Relics_Hourglass')
   local tip = area:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight'); tip:SetPoint('TOP', bar, 'BOTTOM', 0, -10)
-  tip:SetText('List My Key: ' .. sampleDungeon() .. ' (14)')
+  tip:SetText((L['List My Key: %s']):format(sampleDungeon() .. ' (14)'))
   local title = area:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight'); title:SetPoint('TOP', tip, 'BOTTOM', 0, -14)
-  title:SetText('Listed as  |cffffd100+14 HoV|r,  item level 870')
+  title:SetText((L['Listed as %s, item level %d']):format('|cffffd100+14 HoV|r', 870))
 end
 
 -- Pills like the duration buttons of the BlackList.
@@ -188,7 +189,13 @@ end
 
 DRAW.blacklist = function(area)
   local how = BL.Text(area, 13, BL.COLORS.sub); how:SetPoint('TOPLEFT', 30, -188)
-  how:SetText('Right-click a name, or use + Target and + By name. For how long:')
+  how:SetText(L['Right-click a name, or use + Target and + By name. For how long:'])
+  -- One line, above the durations: a little smaller in the narrow window when it does not fit.
+  local room = area:GetWidth() - 48
+  for size = 13, 10, -1 do
+    how:SetFont(BL.font, size, '')
+    if how:GetStringWidth() <= room then break end
+  end
   local prev
   for i, days in ipairs(BL.LADDER) do
     local p = pill(area, BL:DurationText(days), days == BL.settings.defaultDays)
@@ -196,24 +203,24 @@ DRAW.blacklist = function(area)
     prev = p
   end
   local lines = {
-    'When the time is up they move to |cffffffffExpired|r by themselves.',
-    '|cffffffffRelease|r takes them off early, from their entry.',
-    'Expired entries are deleted after ' .. (BL.settings.expiredKeepDays or 90) .. ' days (Settings).',
-    'Vetted keeps what they said in the last half hour, so you remember why.',
+    (L['When the time is up they move to %s by themselves.']):format('|cffffffff' .. L['Expired'] .. '|r'),
+    (L['%s takes them off early, from their entry.']):format('|cffffffff' .. L['Release now'] .. '|r'),
+    (L['Expired entries are deleted after %s (Settings).']):format(BL.Amount(BL.settings.expiredKeepDays or 90, '%d day', '%d days')),
+    L['Vetted keeps what they said in the last half hour, so you remember why.'],
   }
   local y = -256
   for _, l in ipairs(lines) do
-    local t = BL.Text(area, 13); t:SetPoint('TOPLEFT', 30, y); t:SetText(l)
-    y = y - 22
+    local t = wrapText(area, 13, BL.COLORS.text); t:SetPoint('TOPLEFT', 30, y); t:SetWidth(room); t:SetText(l)
+    y = y - math.max(22, math.ceil(t:GetStringHeight()) + 8)
   end
 end
 
 DRAW.blacklist2 = function(area)
   local rows = {
-    { '|cffd6333fVetted:|r ' .. me() .. ' is on your BlackList', 'in your chat, when they join your group or apply' },
-    { '|cffff5a5aOn your BlackList|r', 'on their tooltip, and marked in Premade Groups' },
-    { '|cffb0b0b8Invite cancelled|r', 'if you invite them by mistake' },
-    { '[Vetted] Blacklisted player detected in group: ' .. me(), 'to your group, if you turn it on' },
+    { '|cffd6333fVetted:|r ' .. (L['%s is on your BlackList']):format(me()), L['in your chat, when they join your group or apply'] },
+    { '|cffff5a5a' .. L['On your BlackList'] .. '|r', L['on their tooltip, and marked in Premade Groups'] },
+    { '|cffb0b0b8' .. L['Invite cancelled'] .. '|r', L['if you invite them by mistake'] },
+    { '[Vetted] Blacklisted player detected in group: ' .. me(), L['to your group, if you turn it on'] },
   }
   local y = -188
   for _, r in ipairs(rows) do
@@ -251,16 +258,16 @@ local function buildGuide(host, done)
   page.areas = {}
   for i, g in ipairs(GUIDE) do
     local area = CreateFrame('Frame', nil, page); area:SetAllPoints(); area:Hide()
-    local title = BL.Text(area, 18); title:SetPoint('TOPLEFT', 24, -(HEAD_H + 22)); title:SetText(g[2])
+    local title = BL.Text(area, 18); title:SetPoint('TOPLEFT', 24, -(HEAD_H + 22)); title:SetText(L[g[2]])
     local body = wrapText(area, 14, C.text)
     body:SetPoint('TOPLEFT', title, 'BOTTOMLEFT', 0, -10); body:SetWidth(host:GetWidth() - 48); body:SetSpacing(3)
-    body:SetText(g[3])
+    body:SetText(L[g[3]])
     DRAW[g[1]](area)
     area.kind = g[1]
     page.areas[i] = area
   end
-  page.back = BL.Button(page, 90, 32, 'Back', 'ghost'); page.back:SetPoint('BOTTOMLEFT', 16, 16)
-  page.next = BL.Button(page, 90, 32, 'Next', 'accent'); page.next:SetPoint('BOTTOMRIGHT', -16, 16)
+  page.back = BL.Button(page, 90, 32, L['Back'], 'ghost'); page.back:SetPoint('BOTTOMLEFT', 16, 16)
+  page.next = BL.Button(page, 90, 32, L['Next'], 'accent'); page.next:SetPoint('BOTTOMRIGHT', -16, 16)
   page.count = BL.Text(page, 12, C.sub, 'CENTER'); page.count:SetPoint('BOTTOM', 0, 26)
   page.at = 1
   page.back:SetScript('OnClick', function() page.at = math.max(1, page.at - 1); refreshGuide(page) end)
@@ -283,7 +290,7 @@ local function buildGuideWindow()
   local head = BL.Bar(w, HEAD_H, 14)
   local mark = head:CreateTexture(nil, 'ARTWORK')
   mark:SetTexture('Interface\\AddOns\\' .. ADDON .. '\\Media\\icon64'); mark:SetSize(22, 22); mark:SetPoint('LEFT', 12, 0)
-  local title = BL.Text(head, 16); title:SetPoint('LEFT', mark, 'RIGHT', 8, 0); title:SetText('Vetted · Guide')
+  local title = BL.Text(head, 16); title:SetPoint('LEFT', mark, 'RIGHT', 8, 0); title:SetText('Vetted · ' .. L['Guide'])
   local close = BL.CloseButton(head, function() w:Hide() end); close:SetPoint('RIGHT', -12, 0)
   w.page = buildGuide(w, function() w:Hide() end)
   BL.guideWindow = w
@@ -315,7 +322,7 @@ function BL:BuildMenuPages(f)
   if not f or not f.pages then return end
   buildMythic(f)
   local page = buildGuide(f, function() BL.section = 'mythic'; BL:Refresh() end)
-  local launch = BL.Button(page, 116, 26, 'Launch guide', 'ghost')
+  local launch = BL.Button(page, 116, 26, L['Launch guide'], 'ghost')
   launch:SetPoint('TOPRIGHT', -16, -(HEAD_H + 16))
   launch:SetScript('OnClick', function() BL:LaunchGuide() end)
   f.pages.guide = page
@@ -344,15 +351,15 @@ function BL:RefreshMenuPage(section)
       page.none:Hide()
     else
       tip:Hide()
-      page.none:SetText('You have no Mythic+ keys in the data yet. Your record shows up here after your first keys of the season and the next data update.')
+      page.none:SetText(L['You have no Mythic+ keys in the data yet. Your record shows up here after your first keys of the season and the next data update.'])
       page.none:Show()
     end
     local updated = VettedKeys and VettedKeys.updated
-    local text = updated and ('Data from ' .. date('%b %d, %H:%M', updated)) or ''
+    local text = updated and (L['Data from %s']):format(BL:DateText(updated, true, true)) or ''
     -- The whole server this season (every key): average chests and % in time.
     local sc, st = VettedKeys and VettedKeys.serverChests, VettedKeys and VettedKeys.serverTimed
     -- Two short lines, so the foot keeps a margin on both sides.
-    page.server:SetText(sc and st and ('Server average: +%.1f chests  ·  %d%% timed'):format(sc / 10, st) or '')
+    page.server:SetText(sc and st and (L['Server average: +%.1f chests  ·  %d%% timed']):format(sc / 10, st) or '')
     page.updated:SetText(text)
   elseif section == 'guide' then
     refreshGuide(f.pages.guide)
@@ -366,5 +373,5 @@ refreshGuide = function(page)
   end
   page.count:SetText(page.at .. ' / ' .. #page.areas)
   page.back:SetShown(page.at > 1)
-  page.next:SetLabel(page.at < #page.areas and 'Next' or 'Done')
+  page.next:SetLabel(page.at < #page.areas and L['Next'] or L['Done'])
 end
